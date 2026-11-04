@@ -4,6 +4,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Icon } from './Icons';
 import type { Level } from '@/lib/api';
 import { LEVELS } from '@/lib/course';
+import { SPRING } from '@/lib/flightPath';
 import { u } from '@/lib/units';
 
 // Слой «поиск»: 676×58, лупа 31 слева, справа «+» и кнопка «>» (внутри строки, на самом краю)
@@ -12,12 +13,14 @@ export default function SearchBar({
   onChange,
   onSubmit,
   disabled,
+  launched,
 }: {
   value: string;
   onChange: (v: string) => void;
   // from — прямоугольник стрелки на экране: откуда стартует полёт в граф
   onSubmit: (topic: string, level: Level, files: { name: string; content: string }[], from: DOMRect | null) => void;
   disabled?: boolean;
+  launched?: boolean; // стрелка улетела в граф: на месте её нет, вернётся пружиной
 }) {
   const [menu, setMenu] = useState(false);
   const [level, setLevel] = useState<Level>('beginner');
@@ -87,7 +90,7 @@ export default function SearchBar({
           </div>
         )}
 
-        <label className="flex items-center rounded-full bg-field text-field-ink" style={{ width: u(676), height: u(58), paddingLeft: u(19), paddingRight: u(7) }}>
+        <label className={`search-field relative flex items-center rounded-full bg-field text-field-ink ${launched ? 'charged' : ''}`} style={{ width: u(676), height: u(58), paddingLeft: u(19), paddingRight: u(7) }}>
           <Icon name="search" size={u(31)} strokeWidth={2} className="shrink-0" />
           <input
             value={value}
@@ -114,7 +117,14 @@ export default function SearchBar({
             disabled={disabled || !value.trim()}
             aria-label="Создать курс"
             className="flex shrink-0 items-center justify-center rounded-full bg-field-ink text-field transition hover:brightness-95 disabled:opacity-50"
-            style={{ width: u(44), height: u(44) }}
+            // Инлайн, а не классом: иначе перебьёт disabled:opacity-50. Кнопка остаётся на месте и в порядке фокуса
+            style={{
+              width: u(44),
+              height: u(44),
+              opacity: launched ? 0 : undefined,
+              transform: launched ? 'scale(0.3)' : undefined,
+              transition: launched ? 'none' : `transform 420ms ${SPRING}, opacity 140ms, filter 150ms`,
+            }}
           >
             <Icon name="chevron" size={u(24)} strokeWidth={1.6} />
           </button>

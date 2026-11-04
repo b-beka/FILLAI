@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stepPhysics, type Body } from './physics';
+import { kickAway, stepPhysics, type Body } from './physics';
 
 type Home = { id: string; x: number; y: number };
 
@@ -96,5 +96,34 @@ describe('stepPhysics', () => {
   it('связь с неизвестным узлом и узел без тела не ломают шаг', () => {
     const bodies = bodiesAt(NODES.slice(1));
     expect(() => stepPhysics(bodies, NODES, [['ghost', 'a'], ...EDGES], 1, null)).not.toThrow();
+  });
+});
+
+describe('kickAway', () => {
+  it('толкает соседей от точки, ближних сильнее, дальних не трогает', () => {
+    const bodies = new Map<string, Body>([
+      ['near', { x: 100, y: 0, vx: 0, vy: 0 }],
+      ['mid', { x: 0, y: -200, vx: 0, vy: 0 }],
+      ['far', { x: 900, y: 0, vx: 0, vy: 0 }],
+    ]);
+    kickAway(bodies, { x: 0, y: 0 }, 300, 5);
+    const near = bodies.get('near')!;
+    const mid = bodies.get('mid')!;
+    expect(near.vx).toBeGreaterThan(0);
+    expect(near.vy).toBeCloseTo(0);
+    expect(mid.vy).toBeLessThan(0);
+    expect(near.vx).toBeGreaterThan(-mid.vy);
+    expect(near.vx).toBeLessThanOrEqual(5);
+    expect(bodies.get('far')).toEqual({ x: 900, y: 0, vx: 0, vy: 0 });
+  });
+
+  it('не трогает исключённый узел и тело в самой точке', () => {
+    const bodies = new Map<string, Body>([
+      ['self', { x: 0, y: 0, vx: 0, vy: 0 }],
+      ['same', { x: 0, y: 0, vx: 0, vy: 0 }],
+    ]);
+    kickAway(bodies, { x: 0, y: 0 }, 300, 5, 'self');
+    expect(bodies.get('self')).toEqual({ x: 0, y: 0, vx: 0, vy: 0 });
+    expect(bodies.get('same')).toEqual({ x: 0, y: 0, vx: 0, vy: 0 });
   });
 });

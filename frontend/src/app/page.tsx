@@ -18,6 +18,7 @@ import { buildTree } from '@/lib/tree';
 import { u } from '@/lib/units';
 
 const MAX_COURSES = 24;
+const ARROW_RETURN = 200; // мс после посадки
 
 // Иконка узла дерева; размер глифа — доля от размера узла
 function topicIcon(name: string, size: number) {
@@ -37,8 +38,10 @@ function Home() {
   const [skillsError, setSkillsError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [aiReady, setAiReady] = useState(true);
-  // Прямоугольник стрелки, пока она летит в граф; узел pending на это время скрыт
+  // Прямоугольник стрелки, пока она летит в граф; узел pending скрыт до касания
   const [flight, setFlight] = useState<DOMRect | null>(null);
+  const [landed, setLanded] = useState(false);
+  const [arrowBack, setArrowBack] = useState(false);
   const submitting = useRef(false);
 
   // Нет ключа AI — сразу говорим, куда его вписать, а не после неудачной генерации
@@ -105,12 +108,23 @@ function Home() {
     if (selectedId) select(null);
   };
 
-  // Страховка: полёт не может зависнуть и держать узел скрытым дольше 1500 мс
+  // Страховка: полёт не может зависнуть и держать узел скрытым дольше 2000 мс
   useEffect(() => {
-    if (!flight) return;
-    const t = setTimeout(() => setFlight(null), 1500);
+    if (!flight) {
+      setLanded(false);
+      setArrowBack(false);
+      return;
+    }
+    const t = setTimeout(() => setFlight(null), 2000);
     return () => clearTimeout(t);
   }, [flight]);
+
+  // Стрелка возвращается в строку уже после того, как узел принял удар
+  useEffect(() => {
+    if (!landed) return;
+    const t = setTimeout(() => setArrowBack(true), ARROW_RETURN);
+    return () => clearTimeout(t);
+  }, [landed]);
 
   // Генерация кончилась (узла больше нет) — лететь некуда
   useEffect(() => {
@@ -191,7 +205,8 @@ function Home() {
       labelWidth: NODE_LOOK.sphere.label,
       showLabel: true,
       pulse: !pending.error,
-      hidden: !!flight,
+      hidden: !!flight && !landed,
+      pop: !!flight && landed,
     });
     edges.push(['me', 'pending']);
   }
@@ -222,11 +237,22 @@ function Home() {
             )
           }
         >
-          {(pos) => {
+          {(pos, recoil) => {
             const anchor = selected && pos(`c-${selected.id}`);
             return (
               <>
-                {flight && <ArrowFlight from={flight} to={pos('pending')} onDone={() => setFlight(null)} />}
+                {flight && (
+                  <ArrowFlight
+                    from={flight}
+                    to={() => pos('pending')}
+                    size={NODE_LOOK.sphere.size}
+                    onLand={() => {
+                      setLanded(true);
+                      recoil('pending');
+                    }}
+                    onDone={() => setFlight(null)}
+                  />
+                )}
                 {showSkills && (
                   <SkillPanel
                     anchor={pos('me') ?? { x: 0, y: 0 }}
@@ -288,7 +314,7 @@ function Home() {
         </div>
       )}
 
-      <SearchBar value={topic} onChange={setTopic} onSubmit={onSubmit} disabled={!!pending && !pending.error} />
+      <SearchBar value={topic} onChange={setTopic} onSubmit={onSubmit} disabled={!!pending && !pending.error} launched={!!flight && !arrowBack} />
     </>
   );
 }

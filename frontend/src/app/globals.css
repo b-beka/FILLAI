@@ -153,6 +153,59 @@ body {
   animation: node-in 0.35s ease-out backwards;
 }
 
+/* Посадка узла. Анимации дописаны к node-in и pulse-soft списком: те не перезапускаются,
+   а кривая --spring задаётся инлайном из flightPath */
+@keyframes node-pop {
+  from {
+    transform: translate(-50%, -50%) scale(0);
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+@keyframes edge-grow {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.edge-grow {
+  animation: edge-grow 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+
+/* Заряд: строку подбрасывает отдачей от стрелки, контур вспыхивает и гаснет.
+   Контур на псевдоэлементе, поэтому анимируется только opacity */
+.search-field::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: 0 0 0 calc(2 * var(--u)) var(--edge), 0 0 calc(26 * var(--u)) calc(2 * var(--u)) rgb(var(--field-ink) / 0.4);
+}
+@keyframes search-kick {
+  30% {
+    transform: translateY(calc(3 * var(--u)));
+  }
+  55% {
+    transform: translateY(calc(-1.5 * var(--u)));
+  }
+}
+@keyframes search-flash {
+  28% {
+    opacity: 1;
+  }
+}
+.search-field.charged {
+  animation: search-kick 0.5s ease-out;
+}
+.search-field.charged::after {
+  animation: search-flash 0.6s ease-out;
+}
+
 @keyframes pulse-soft {
   0%,
   100% {
@@ -164,6 +217,12 @@ body {
 }
 .pulse-soft {
   animation: pulse-soft 1.4s ease-in-out infinite;
+}
+.node-pop {
+  animation: node-in 0.35s ease-out backwards, node-pop 0.32s var(--spring) backwards;
+}
+.node-pop.pulse-soft {
+  animation: node-pop 0.32s var(--spring) backwards, pulse-soft 1.4s ease-in-out infinite;
 }
 
 /* Телефон: сайдбар выезжает поверх, холст крупнее */
@@ -212,6 +271,10 @@ body {
     transition: none;
   }
   .node-in,
+  .node-pop,
+  .edge-grow,
+  .search-field.charged,
+  .search-field.charged::after,
   .pulse-soft {
     animation: none;
   }

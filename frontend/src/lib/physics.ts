@@ -74,3 +74,18 @@ export function stepPhysics(
     b.y += b.vy;
   }
 }
+
+// Разовый толчок от точки: скорость спадает к краю range. stepPhysics погасит её сам,
+// домашняя пружина вернёт узлы на место
+export function kickAway(bodies: Map<string, Body>, at: Point, range: number, strength: number, skipId?: string) {
+  bodies.forEach((b, id) => {
+    if (id === skipId) return;
+    const dx = b.x - at.x;
+    const dy = b.y - at.y;
+    const d = Math.hypot(dx, dy);
+    if (d === 0 || d >= range) return;
+    const f = (strength * (1 - d / range)) / d;
+    b.vx += dx * f;
+    b.vy += dy * f;
+  });
+}

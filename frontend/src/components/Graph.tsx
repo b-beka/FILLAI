@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icons';
 import { edgePath } from '@/lib/layout';
-import { stepPhysics, type Body, type Point } from '@/lib/physics';
+import { SPRING } from '@/lib/flightPath';
+import { kickAway, stepPhysics, type Body, type Point } from '@/lib/physics';
 import { STAGE, u } from '@/lib/units';
 
 export type { Point };
@@ -22,6 +23,7 @@ export interface GraphNode {
   pulse?: boolean;
   delay?: number;
   hidden?: boolean; // участвует в раскладке, но невидим и не ловит указатель
+  pop?: boolean; // появляется с пружинным перелётом, а его связь прорастает от родителя
 }
 
 type View = { k: number; x: number; y: number };
@@ -49,6 +51,8 @@ const ZOOM = { min: 0.35, max: 2.5 };
 const FIT_PADDING = 90;
 const FIT_SPAN = Math.min(STAGE.ox, STAGE.w - STAGE.ox, STAGE.oy, STAGE.h - STAGE.oy);
 const FIT_EASE = 0.08;
+// Отдача при посадке узла: докуда достаёт, мировые px, и начальная скорость соседа вплотную
+const RECOIL = { range: 340, strength: 12 };
 
 export function LivingGraph({
   nodes,
@@ -63,8 +67,8 @@ export function LivingGraph({
   radius?: number;
   // Под графом в мировых координатах (кольца прогресса), получает живые позиции
   underlay?: (pos: (id: string) => Point | undefined) => ReactNode;
-  // Поверх связей в координатах сцены (панель курса), получает позиции на экране
-  children?: (pos: (id: string) => Point | undefined) => ReactNode;
+  // Поверх связей в координатах сцены (панель курса), получает позиции на экране и толчок соседей от узла
+  children?: (pos: (id: string) => Point | undefined, recoil: (id: string) => void) => ReactNode;
 }) {
   const layer = useRef<HTMLDivElement>(null);
   const bodies = useRef(new Map<string, Body>());
@@ -200,6 +204,12 @@ export function LivingGraph({
     const b = bodies.current.get(id);
     return b ? { x: v.x + b.x * v.k, y: v.y + b.y * v.k } : undefined;
   };
+  const recoil = (id: string) => {
+    const b = bodies.current.get(id);
+    if (!b) return;
+    kickAway(bodies.current, b, RECOIL.range, RECOIL.strength, id);
+    alpha.current = Math.max(alpha.current, 0.3); // остывшая симуляция иначе не заметит толчка
+  };
 
   // Соседи узла под курсором — подсвечиваем, остальное приглушаем (как в Obsidian)
   const neighbours = new Set<string>();
@@ -211,6 +221,7 @@ export function LivingGraph({
     }
   }
   const hiddenIds = new Set(nodes.filter((n) => n.hidden).map((n) => n.id));
+  const popIds = new Set(nodes.filter((n) => n.pop).map((n) => n.id));
   const dim = (id: string) => hover !== null && !neighbours.has(id);
 
   const startDrag = (id: string) => (e: React.PointerEvent) => {
@@ -258,6 +269,7 @@ export function LivingGraph({
             const q = world(b);
             if (!p || !q || hiddenIds.has(a) || hiddenIds.has(b)) return null;
             const faded = hover !== null && !(neighbours.has(a) && neighbours.has(b));
+            const grow = popIds.has(a) || popIds.has(b);
             return (
               <path
                 key={`${a}-${b}`}
@@ -266,6 +278,9 @@ export function LivingGraph({
                 stroke="var(--edge)"
                 strokeWidth={6}
                 strokeLinecap="round"
+                pathLength={grow ? 1 : undefined}
+                strokeDasharray={grow ? 1 : undefined}
+                className={grow ? 'edge-grow' : undefined}
                 opacity={faded ? 0.25 : 1}
                 style={{ transition: 'opacity 150ms' }}
               />
@@ -274,7 +289,7 @@ export function LivingGraph({
         </svg>
       </div>
 
-      {children?.(screen)}
+      {children?.(screen, recoil)}
 
       <div
         className="absolute inset-0"
@@ -297,7 +312,7 @@ export function LivingGraph({
                 dragging ? 'cursor-grabbing' : n.onClick ? 'cursor-pointer' : 'cursor-grab'
               } focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white ${
                 n.active ? 'ring-[3px] ring-white/80' : ''
-              } ${n.pulse ? 'pulse-soft' : ''}`}
+              } ${n.pulse ? 'pulse-soft' : ''} ${n.pop ? 'node-pop' : ''}`}
               style={{
                 left: u(STAGE.ox + b.x),
                 top: u(STAGE.oy + b.y),
@@ -308,6 +323,7 @@ export function LivingGraph({
                 visibility: n.hidden ? 'hidden' : undefined,
                 transition: 'transform 150ms ease-out, opacity 150ms',
                 animationDelay: n.delay ? `${n.delay}ms` : undefined,
+                ...(n.pop ? ({ '--spring': SPRING } as CSSProperties) : null),
               }}
             >
               {n.content}
