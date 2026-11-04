@@ -2,15 +2,20 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Icon } from './Icons';
+import { edgePath } from '@/lib/layout';
+import { stepPhysics, type Body, type Point } from '@/lib/physics';
 import { STAGE, u } from '@/lib/units';
+
+export type { Point };
 
 export interface GraphNode {
   id: string;
-  x: number; // начальная позиция относительно центра пользователя, px макета
+  x: number; // домашняя точка относительно центра пользователя, px макета; может меняться между рендерами
   y: number;
   size: number;
   content: ReactNode;
   label?: string;
+  labelWidth?: number; // предел ширины подписи, по умолчанию 260
   showLabel?: boolean;
   onClick?: () => void;
   active?: boolean;
@@ -19,8 +24,6 @@ export interface GraphNode {
   hidden?: boolean; // участвует в раскладке, но невидим и не ловит указатель
 }
 
-export type Point = { x: number; y: number };
-type Body = Point & { vx: number; vy: number };
 type View = { k: number; x: number; y: number };
 
 // Сцена 1353×1117 в единицах макета, центрируется в холсте
@@ -36,29 +39,28 @@ export function Stage({ children }: { children: ReactNode }) {
   );
 }
 
-// Силовой граф в духе Obsidian: узлы отталкиваются, связи — пружины, всё можно таскать,
+// Граф в духе Obsidian: каждый узел живёт в своей домашней точке (силы — в physics.ts), всё можно таскать,
 // холст двигается мышью, колесо — зум. Симуляция «остывает» и снова оживает при перетаскивании.
-const REPULSION = 9000;
-const SPRING = 0.035;
-const CENTER = 0.004;
-const DAMPING = 0.78;
 const ALPHA_MIN = 0.002;
 const ALPHA_DECAY = 0.985;
 const DRAG_THRESHOLD = 5;
 const ZOOM = { min: 0.35, max: 2.5 };
-
-function linkLength(a: GraphNode, b: GraphNode) {
-  return a.size >= 90 || b.size >= 90 ? 175 : 115;
-}
+// Вид вписывает граф вокруг центра пользователя: запас под подпись и полукруг внешнего узла
+const FIT_PADDING = 90;
+const FIT_SPAN = Math.min(STAGE.ox, STAGE.w - STAGE.ox, STAGE.oy, STAGE.h - STAGE.oy);
+const FIT_EASE = 0.08;
 
 export function LivingGraph({
   nodes,
   edges,
+  radius = 0,
   underlay,
   children,
 }: {
   nodes: GraphNode[];
   edges: [string, string][];
+  // Радиус радиальной раскладки: вид вписывает его в сцену, связи рисуются корнями. Без него связи прямые
+  radius?: number;
   // Под графом в мировых координатах (кольца прогресса), получает живые позиции
   underlay?: (pos: (id: string) => Point | undefined) => ReactNode;
   // Поверх связей в координатах сцены (панель курса), получает позиции на экране
@@ -68,6 +70,7 @@ export function LivingGraph({
   const bodies = useRef(new Map<string, Body>());
   const alpha = useRef(1);
   const view = useRef<View>({ k: 1, x: 0, y: 0 });
+  const fitted = useRef(true); // пользователь сам не менял зум и сдвиг
   const drag = useRef<{ id: string; start: Point; moved: boolean } | null>(null);
   const pan = useRef<{ start: Point; from: View } | null>(null);
   const suppressClick = useRef<string | null>(null);
@@ -75,8 +78,18 @@ export function LivingGraph({
   const [, setFrame] = useState(0);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
+  const radiusRef = useRef(radius);
+  // Новая домашняя точка будит симуляцию: узел плывёт на место, а не прыгает
+  if (nodes !== nodesRef.current) {
+    const homes = new Map(nodesRef.current.map((n) => [n.id, n]));
+    for (const n of nodes) {
+      const home = homes.get(n.id);
+      if (home && (home.x !== n.x || home.y !== n.y)) alpha.current = Math.max(alpha.current, 0.6);
+    }
+  }
   nodesRef.current = nodes;
   edgesRef.current = edges;
+  radiusRef.current = radius;
 
   // Новые узлы появляются на подсказанной позиции и «будят» симуляцию
   for (const n of nodes) {
@@ -121,6 +134,9 @@ export function LivingGraph({
         }
       } else if (pan.current) {
         const { start, from } = pan.current;
+        // Клик по фону с дрожью руки — ещё не сдвиг, вид остаётся вписанным
+        if (fitted.current && Math.hypot(p.x - start.x, p.y - start.y) <= DRAG_THRESHOLD) return;
+        fitted.current = false;
         view.current = { k: from.k, x: from.x + p.x - start.x, y: from.y + p.y - start.y };
       }
     };
@@ -136,6 +152,7 @@ export function LivingGraph({
       if (!p) return;
       const v = view.current;
       const k = Math.min(ZOOM.max, Math.max(ZOOM.min, v.k * Math.exp(-e.deltaY * 0.0015)));
+      fitted.current = false;
       // Зум вокруг курсора
       view.current = { k, x: p.x - ((p.x - v.x) / v.k) * k, y: p.y - ((p.y - v.y) / v.k) * k };
     };
@@ -143,57 +160,22 @@ export function LivingGraph({
     const tick = () => {
       const a = alpha.current;
       const list = nodesRef.current;
-      if (a > ALPHA_MIN && !still) {
-        const byId = new Map(list.map((n) => [n.id, n]));
-        // Отталкивание всех пар
-        for (let i = 0; i < list.length; i++) {
-          const bi = bodies.current.get(list[i].id)!;
-          for (let j = i + 1; j < list.length; j++) {
-            const bj = bodies.current.get(list[j].id)!;
-            let dx = bj.x - bi.x;
-            let dy = bj.y - bi.y;
-            let d2 = dx * dx + dy * dy;
-            if (d2 < 1) {
-              dx = Math.random() - 0.5;
-              dy = Math.random() - 0.5;
-              d2 = 1;
-            }
-            const d = Math.sqrt(d2);
-            const f = (Math.min(REPULSION / d2, 6) * a) / d;
-            bi.vx -= dx * f;
-            bi.vy -= dy * f;
-            bj.vx += dx * f;
-            bj.vy += dy * f;
-          }
-        }
-        // Пружины связей
-        for (const [ia, ib] of edgesRef.current) {
-          const na = byId.get(ia);
-          const nb = byId.get(ib);
-          const ba = bodies.current.get(ia);
-          const bb = bodies.current.get(ib);
-          if (!na || !nb || !ba || !bb) continue;
-          const dx = bb.x - ba.x;
-          const dy = bb.y - ba.y;
-          const d = Math.hypot(dx, dy) || 1;
-          const f = ((d - linkLength(na, nb)) * SPRING * a) / d;
-          ba.vx += dx * f;
-          ba.vy += dy * f;
-          bb.vx -= dx * f;
-          bb.vy -= dy * f;
-        }
-        // Слабое притяжение к центру и движение
+      const pinned = drag.current?.moved ? drag.current.id : null;
+      if (still) {
+        // Без анимации: узлы сразу дома, таскать можно, но отпущенный узел встаёт на место без полёта
         for (const n of list) {
-          const b = bodies.current.get(n.id)!;
-          if (drag.current?.id === n.id && drag.current.moved) continue;
-          b.vx -= b.x * CENTER * a;
-          b.vy -= b.y * CENTER * a;
-          b.vx *= DAMPING;
-          b.vy *= DAMPING;
-          b.x += b.vx;
-          b.y += b.vy;
+          const b = bodies.current.get(n.id);
+          if (b && n.id !== pinned) Object.assign(b, { x: n.x, y: n.y, vx: 0, vy: 0 });
         }
+      } else if (a > ALPHA_MIN) {
+        stepPhysics(bodies.current, list, edgesRef.current, a, pinned);
         alpha.current = drag.current ? Math.max(a, 0.3) : a * ALPHA_DECAY;
+      }
+      if (fitted.current) {
+        const ease = still ? 1 : FIT_EASE;
+        const target = Math.max(ZOOM.min, Math.min(1, FIT_SPAN / (radiusRef.current + FIT_PADDING)));
+        const { k, x, y } = view.current;
+        view.current = { k: k + (target - k) * ease, x: x * (1 - ease), y: y * (1 - ease) };
       }
       setFrame((f) => (f + 1) % 1e6);
       raf = requestAnimationFrame(tick);
@@ -246,11 +228,11 @@ export function LivingGraph({
   };
   const zoomBy = (factor: number) => {
     const k = Math.min(ZOOM.max, Math.max(ZOOM.min, v.k * factor));
+    fitted.current = false;
     view.current = { k, x: (v.x / v.k) * k, y: (v.y / v.k) * k };
   };
   const reset = () => {
-    view.current = { k: 1, x: 0, y: 0 };
-    alpha.current = Math.max(alpha.current, 0.5);
+    fitted.current = true;
   };
   const click = (n: GraphNode) => () => {
     if (suppressClick.current === n.id) {
@@ -277,12 +259,10 @@ export function LivingGraph({
             if (!p || !q || hiddenIds.has(a) || hiddenIds.has(b)) return null;
             const faded = hover !== null && !(neighbours.has(a) && neighbours.has(b));
             return (
-              <line
+              <path
                 key={`${a}-${b}`}
-                x1={p.x}
-                y1={p.y}
-                x2={q.x}
-                y2={q.y}
+                d={radius > 0 ? edgePath(p, q) : `M${p.x} ${p.y}L${q.x} ${q.y}`}
+                fill="none"
                 stroke="var(--edge)"
                 strokeWidth={6}
                 strokeLinecap="round"
@@ -336,7 +316,7 @@ export function LivingGraph({
                   className={`pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap font-light text-ink/80 transition-opacity ${
                     n.showLabel || dragging || hover === n.id ? 'opacity-100' : 'opacity-0 group-focus-visible:opacity-100'
                   }`}
-                  style={{ marginTop: u(10), fontSize: u(16), maxWidth: u(260), overflow: 'hidden', textOverflow: 'ellipsis' }}
+                  style={{ marginTop: u(10), fontSize: u(16), maxWidth: u(n.labelWidth ?? 260), overflow: 'hidden', textOverflow: 'ellipsis' }}
                 >
                   {n.label}
                 </span>

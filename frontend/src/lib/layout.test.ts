@@ -1,0 +1,229 @@
+import { describe, expect, it } from 'vitest';
+import type { Course } from './api';
+import { edgePath, isNested, radialLayout } from './layout';
+import type { Point } from './physics';
+import type { SphereGroup, SubtopicGroup } from './tree';
+
+const course = (id: string) => ({ id, title: id, created_by: 'u', created_at: '', views: 0 }) as Course;
+const courses = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => course(`${prefix}${i}`));
+const sub = (key: string, n: number): SubtopicGroup => ({ key, label: key, icon: 'book', courses: courses(`${key}-`, n) });
+const sphere = (key: string, subtopics: SubtopicGroup[]): SphereGroup => ({ key, label: key, icon: 'book', subtopics });
+
+// N сфер, в каждой kids курсов прямо под сферой (ключ подтемы совпадает с ключом сферы)
+const ring = (n: number, kids = 0) => Array.from({ length: n }, (_, i) => sphere(`s${i}`, kids ? [sub(`s${i}`, kids)] : []));
+
+const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
+const angleOf = (p: Point) => Math.atan2(p.y, p.x);
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+
+function minDistance(positions: Map<string, Point>) {
+  const list = Array.from(positions.values());
+  let min = Infinity;
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) min = Math.min(min, dist(list[i], list[j]));
+  return min;
+}
+
+// Подпись стоит под узлом: те же отступы, что в Graph.tsx. Сферы и подтемы: 180, курсы: до 260.
+// Считаем здесь отдельно от раскладки, чтобы тест не повторял её ошибки
+type Box = { id: string; l: number; r: number; t: number; b: number };
+const SIZE = (id: string, courseSize: number) => (id === 'me' ? 100 : id.startsWith('st-') ? 64 : id.startsWith('c-') ? courseSize : 80);
+const WIDTH = (id: string) => (id.startsWith('sp-') || id.startsWith('st-') || id === 'pending' ? 180 : 260);
+const LABEL_H = 24;
+
+function label(id: string, p: Point, courseSize: number): Box {
+  const w = WIDTH(id);
+  const top = p.y + SIZE(id, courseSize) / 2 + 10;
+  return { id, l: p.x - w / 2, r: p.x + w / 2, t: top, b: top + LABEL_H };
+}
+function disc(id: string, p: Point, courseSize: number): Box {
+  const h = SIZE(id, courseSize) / 2;
+  return { id, l: p.x - h, r: p.x + h, t: p.y - h, b: p.y + h };
+}
+const hit = (a: Box, b: Box) => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+
+// Все пары подпись × подпись и подпись × чужой узел
+function labelCollisions(positions: Map<string, Point>, courseSize = 80) {
+  const list = Array.from(positions);
+  const out: string[] = [];
+  list.forEach(([a, pa], i) => {
+    const la = label(a, pa, courseSize);
+    list.forEach(([b, pb], j) => {
+      if (i === j) return;
+      if (i < j && hit(la, label(b, pb, courseSize))) out.push(`${a} × ${b}`);
+      if (hit(la, disc(b, pb, courseSize))) out.push(`подпись ${a} × узел ${b}`);
+    });
+  });
+  return out;
+}
+
+describe('radialLayout: сферы', () => {
+  it.each([1, 2, 4, 10, 12])('N = %i: все сферы на одном радиусе с равным углом', (n) => {
+    const { positions } = radialLayout(ring(n));
+    const pts = ring(n).map((s) => positions.get(`sp-${s.key}`)!);
+    const r = Math.hypot(pts[0].x, pts[0].y);
+    pts.forEach((p, i) => {
+      expect(Math.hypot(p.x, p.y)).toBeCloseTo(r, 6);
+      expect(Math.abs(wrap(angleOf(p) - (-Math.PI / 2 + (i * 2 * Math.PI) / n)))).toBeLessThan(1e-9);
+    });
+  });
+
+  it.each([2, 3, 4, 5, 7, 10, 11, 12, 24])('N = %i: соседние сферы не ближе 190', (n) => {
+    const { positions } = radialLayout(ring(n));
+    const pts = ring(n).map((s) => positions.get(`sp-${s.key}`)!);
+    pts.forEach((p, i) => expect(dist(p, pts[(i + 1) % n])).toBeGreaterThanOrEqual(190));
+  });
+
+  it('первая сфера сверху', () => {
+    const p = radialLayout(ring(5)).positions.get('sp-s0')!;
+    expect(p.x).toBeCloseTo(0, 6);
+    expect(p.y).toBeLessThan(0);
+  });
+
+  it('малое дерево стоит на радиусе 240, а не собирается у центра', () => {
+    expect(radialLayout(ring(1)).radius).toBeCloseTo(240, 6);
+  });
+
+  it('pending из extraSpheres становится вершиной многоугольника', () => {
+    const { positions } = radialLayout(ring(3), ['pending']);
+    const p = positions.get('pending')!;
+    expect(p.x).toBeCloseTo(-240, 6);
+    expect(p.y).toBeCloseTo(0, 6);
+    expect(positions.has('sp-s0')).toBe(true);
+  });
+
+  it('пустое дерево даёт только me', () => {
+    const { positions, radius } = radialLayout([]);
+    expect(Array.from(positions.keys())).toEqual(['me']);
+    expect(positions.get('me')).toEqual({ x: 0, y: 0 });
+    expect(radius).toBe(0);
+  });
+
+  it('radius накрывает самый дальний узел', () => {
+    const { positions, radius } = radialLayout(ring(4, 3));
+    const far = Math.max(...Array.from(positions.values()).map((p) => Math.hypot(p.x, p.y)));
+    expect(radius).toBeCloseTo(far, 6);
+  });
+});
+
+describe('radialLayout: дети', () => {
+  it('подтема с одним курсом не даёт узла st-, курс висит на сфере', () => {
+    const tree = [sphere('a', [sub('x', 1), sub('y', 2)])];
+    const { positions } = radialLayout(tree);
+    expect(positions.has('st-x')).toBe(false);
+    expect(positions.has('c-x-0')).toBe(true);
+    expect(positions.has('st-y')).toBe(true);
+    expect(isNested(tree[0], tree[0].subtopics[0])).toBe(false);
+    expect(isNested(tree[0], tree[0].subtopics[1])).toBe(true);
+  });
+
+  it('курсы прямо под сферой не дают узла st-, даже если их несколько', () => {
+    expect(radialLayout(ring(1, 3)).positions.has('st-s0')).toBe(false);
+  });
+
+  it('сфера сбоку: ребёнок уходит по лучу дальше, чтобы подписи не легли в одну строку', () => {
+    const { positions } = radialLayout(ring(4, 1));
+    const sp = positions.get('sp-s1')!;
+    const c = positions.get('c-s1-0')!;
+    expect(c.y).toBeCloseTo(sp.y, 6);
+    expect(c.x - sp.x).toBeGreaterThanOrEqual(220);
+  });
+
+  it('единственный ребёнок стоит на луче сферы дальше на 170', () => {
+    const { positions } = radialLayout(ring(4, 1));
+    const sp = positions.get('sp-s0')!;
+    const c = positions.get('c-s0-0')!;
+    expect(dist(sp, c)).toBeCloseTo(170, 6);
+    expect(angleOf(c)).toBeCloseTo(angleOf(sp), 6);
+  });
+
+  it('внуки дальше родителя на 150 или больше', () => {
+    const { positions } = radialLayout([sphere('a', [sub('x', 2), sub('y', 2)])]);
+    const st = Math.hypot(positions.get('st-x')!.x, positions.get('st-x')!.y);
+    const c = positions.get('c-x-0')!;
+    expect(Math.hypot(c.x, c.y)).toBeGreaterThanOrEqual(st + 150);
+  });
+
+  it.each([
+    ['8 подтем по 2 курса', [sphere('a', Array.from({ length: 8 }, (_, i) => sub(`t${i}`, 2)))]],
+    ['8 подтем по 6 курсов', [sphere('a', Array.from({ length: 8 }, (_, i) => sub(`t${i}`, 6)))]],
+    ['подтема с 6 курсами', [sphere('a', [sub('t', 6)])]],
+    ['6 курсов в разных подтемах рядом с 8-й', [sphere('a', [...Array.from({ length: 7 }, (_, i) => sub(`t${i}`, 1)), sub('z', 6)])]],
+    ['4 сферы: 8 подтем и 6 курсов', ring(4).map((s) => ({ ...s, subtopics: Array.from({ length: 8 }, (_, i) => sub(`${s.key}t${i}`, 2)) }))],
+    ['10 сфер, 2 подтемы по 6 курсов', ring(10).map((s) => ({ ...s, subtopics: [sub(`${s.key}a`, 6), sub(`${s.key}b`, 6)] }))],
+  ])('%s: любые два узла не ближе 110', (_, tree) => {
+    expect(minDistance(radialLayout(tree).positions)).toBeGreaterThanOrEqual(110);
+  });
+
+  it.each([2, 3, 4, 7, 10, 12])('N = %i: дети лежат в секторе своей сферы', (n) => {
+    const tree = ring(n).map((s) => ({ ...s, subtopics: [sub(`${s.key}a`, 3), sub(`${s.key}b`, 1), sub(`${s.key}c`, 2)] }));
+    const { positions } = radialLayout(tree);
+    const half = Math.min(((2 * Math.PI) / n) * 0.85, 2.4) / 2;
+    for (const s of tree) {
+      const spAngle = angleOf(positions.get(`sp-${s.key}`)!);
+      for (const st of s.subtopics) {
+        for (const c of st.courses) expect(Math.abs(wrap(angleOf(positions.get(`c-${c.id}`)!) - spAngle))).toBeLessThanOrEqual(half + 1e-9);
+      }
+    }
+  });
+});
+
+describe('radialLayout: подписи шириной до 260 не накладываются', () => {
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 23])('N = %i, у каждой сферы один курс', (n) => {
+    expect(labelCollisions(radialLayout(ring(n, 1)).positions)).toEqual([]);
+  });
+
+  it.each([1, 3, 4, 5, 7, 8, 9, 10, 11, 12])('N = %i, у каждой сферы два курса', (n) => {
+    expect(labelCollisions(radialLayout(ring(n, 2)).positions)).toEqual([]);
+  });
+
+  it.each([1, 4, 7, 8, 10])('N = %i, у каждой сферы три курса', (n) => {
+    expect(labelCollisions(radialLayout(ring(n, 3)).positions)).toEqual([]);
+  });
+
+  it('только сферы: N от 2 до 12', () => {
+    for (let n = 2; n <= 12; n++) expect(labelCollisions(radialLayout(ring(n)).positions)).toEqual([]);
+  });
+
+  it('N = 10, неровное дерево: 1, 2 и 3 курса вперемешку', () => {
+    const tree = ring(10).map((s, i) => ({ ...s, subtopics: [sub(s.key, (i % 3) + 1)] }));
+    expect(labelCollisions(radialLayout(tree).positions)).toEqual([]);
+  });
+
+  it('N = 10, в каждой сфере две подтемы по два курса', () => {
+    const tree = ring(10).map((s) => ({ ...s, subtopics: [sub(`${s.key}a`, 2), sub(`${s.key}b`, 2)] }));
+    expect(labelCollisions(radialLayout(tree).positions, 64)).toEqual([]);
+  });
+
+  it('потолок сайта, 24 курса в одной сфере: подписи целы, граф влезает при k > 0.35', () => {
+    const { positions, radius } = radialLayout([sphere('a', Array.from({ length: 8 }, (_, i) => sub(`t${i}`, 3)))]);
+    expect(labelCollisions(positions, 64)).toEqual([]);
+    expect(549 / (radius + 90)).toBeGreaterThan(0.35);
+  });
+});
+
+describe('edgePath', () => {
+  const nums = (d: string) => (d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+
+  it('начинается в родителе и кончается в ребёнке', () => {
+    const [x0, y0, , , x1, y1] = nums(edgePath({ x: 100, y: 0 }, { x: 0, y: 300 }));
+    expect([x0, y0, x1, y1]).toEqual([100, 0, 0, 300]);
+  });
+
+  it('контрольная точка на радиусе родителя, под углом ребёнка', () => {
+    const [, , cx, cy] = nums(edgePath({ x: 100, y: 0 }, { x: 0, y: 300 }));
+    expect(cx).toBeCloseTo(0, 6);
+    expect(cy).toBeCloseTo(100, 6);
+  });
+
+  it('от центра связь прямая, без NaN', () => {
+    const d = edgePath({ x: 0, y: 0 }, { x: 0, y: -240 });
+    expect(d).not.toContain('NaN');
+    expect(nums(d).slice(2, 4)).toEqual([0, 0]);
+  });
+
+  it('ребёнок ближе к центру, чем родитель: связь без петли', () => {
+    const [, , cx] = nums(edgePath({ x: -135, y: 2 }, { x: 19, y: 2 }));
+    expect(cx).toBeLessThanOrEqual(19);
+    expect(cx).toBeGreaterThanOrEqual(-135);
+  });
+});

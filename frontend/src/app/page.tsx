@@ -7,34 +7,16 @@ import { Icon, UserSolid } from '@/components/Icons';
 import ArrowFlight from '@/components/ArrowFlight';
 import SearchBar from '@/components/SearchBar';
 import TrainingPanel from '@/components/TrainingPanel';
-import { api, type Course, type Level } from '@/lib/api';
+import { api, type Level } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
 import { TopicIcon } from '@/lib/topicIcons';
-import { buildTree, fanOut } from '@/lib/tree';
+import { isNested, NODE_LOOK, radialLayout } from '@/lib/layout';
+import { buildTree } from '@/lib/tree';
 import { u } from '@/lib/units';
 
-// Стартовые позиции веток — из макета: тренировки (141, 94), языки (−151, 77), дизайн (51, −163).
-// Дальше граф раскладывается силами и двигается, как в Obsidian
-const SLOTS = [
-  { x: 141, y: 94 },
-  { x: -151, y: 77 },
-  { x: 51, y: -163 },
-];
-
-function slot(i: number) {
-  if (i < SLOTS.length) return SLOTS[i];
-  const angle = i * 2.4; // золотой угол — ветки не налезают друг на друга
-  return { x: Math.cos(angle) * 200, y: Math.sin(angle) * 200 };
-}
-
 const MAX_COURSES = 24;
-const MAX_MODULES = 6;
-
-function sortedModules(c: Course) {
-  return (c.modules ?? []).slice().sort((a, b) => a.order - b.order).slice(0, MAX_MODULES);
-}
 
 // Иконка узла дерева; размер глифа — доля от размера узла
 function topicIcon(name: string, size: number) {
@@ -61,11 +43,11 @@ function Home() {
   }, []);
 
   const selectedId = params?.get('course');
-  const moduleIdx = Number(params?.get('m') || 0);
   const visible = useMemo(() => courses.slice(0, MAX_COURSES), [courses]);
   const selected = visible.find((c) => c.id === selectedId) ?? null;
   const tree = useMemo(() => buildTree(visible), [visible]);
-  const modules = useMemo(() => (selected ? sortedModules(selected) : []), [selected]);
+  const hasPending = !!pending;
+  const layout = useMemo(() => radialLayout(tree, hasPending ? ['pending'] : []), [tree, hasPending]);
 
   // Тема, введённая до входа в аккаунт (см. /login?topic=)
   useEffect(() => {
@@ -87,7 +69,7 @@ function Home() {
       .catch(() => setProgress(0));
   }, [showProgress, selected]);
 
-  const select = (id: string | null, m = 0) => router.replace(id ? `/?course=${id}${m ? `&m=${m}` : ''}` : '/', { scroll: false });
+  const select = (id: string | null) => router.replace(id ? `/?course=${id}` : '/', { scroll: false });
 
   // Страховка: полёт не может зависнуть и держать узел скрытым дольше 1500 мс
   useEffect(() => {
@@ -120,81 +102,47 @@ function Home() {
     }
   };
 
-  // Узлы графа: вы → сферы → подтемы → курсы → модули
+  // Узлы графа: вы → сферы → подтемы → курсы. Подтема с одним курсом узла не получает.
+  // x, y — домашние точки из radialLayout
+  const home = (id: string) => layout.positions.get(id) ?? { x: 0, y: 0 };
   const nodes: GraphNode[] = [
     { id: 'me', x: 0, y: 0, size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true },
   ];
   const edges: [string, string][] = [];
 
-  // Дерево: вы → сфера → подтема → курс → модули. Подтема с одним курсом узла не получает
   tree.forEach((sp, si) => {
     const spId = `sp-${sp.key}`;
-    const spAt = slot(si);
-    nodes.push({
-      id: spId,
-      ...spAt,
-      size: 80,
-      content: topicIcon(sp.icon, 80),
-      label: sp.label,
-      showLabel: true,
-      delay: 40 * si,
-    });
+    const { size, label: labelWidth } = NODE_LOOK.sphere;
+    nodes.push({ id: spId, ...home(spId), size, content: topicIcon(sp.icon, size), label: sp.label, labelWidth, showLabel: true, delay: 40 * si });
     edges.push(['me', spId]);
 
-    const spBase = Math.atan2(spAt.y, spAt.x);
-    // Подтемы и курсы без подтемы — веером наружу от центра
-    const kids = sp.subtopics.length;
     sp.subtopics.forEach((st, ti) => {
-      const nested = st.courses.length > 1 && st.key !== sp.key;
-      const stAngle = spBase + (ti - (kids - 1) / 2) * 0.7;
-      const stAt = { x: spAt.x + Math.cos(stAngle) * 120, y: spAt.y + Math.sin(stAngle) * 120 };
+      const nested = isNested(sp, st);
       const stId = `st-${st.key}`;
       if (nested) {
-        nodes.push({ id: stId, ...stAt, size: 64, content: topicIcon(st.icon, 64), label: st.label, showLabel: true, delay: 40 * si + 30 * ti });
+        const { size, label: labelWidth } = NODE_LOOK.subtopic;
+        nodes.push({ id: stId, ...home(stId), size, content: topicIcon(st.icon, size), label: st.label, labelWidth, showLabel: true, delay: 40 * si + 30 * ti });
         edges.push([spId, stId]);
       }
       const parentId = nested ? stId : spId;
 
       st.courses.forEach((c, ci) => {
         const id = `c-${c.id}`;
-        const n = st.courses.length;
-        // Каждый курс получает свою стартовую точку веером, чтобы узлы не слипались
-        const at = nested ? fanOut(stAt, stAngle, ci, n, 100) : fanOut(spAt, stAngle, ci, n, 120);
-        const size = nested ? 64 : 80;
+        const { size, label: labelWidth } = nested ? NODE_LOOK.nestedCourse : NODE_LOOK.course;
         const isSelected = selected?.id === c.id;
         nodes.push({
           id,
-          ...at,
+          ...home(id),
           size,
           content: topicIcon(st.icon, size),
           label: c.title,
+          labelWidth,
           showLabel: true,
           active: isSelected,
           onClick: () => select(isSelected ? null : c.id),
           delay: 40 * si + 30 * ti + 20 * ci,
         });
         edges.push([parentId, id]);
-
-        // Модули — листья вокруг выбранного курса, наружу от центра
-        if (!isSelected) return;
-        const ms = sortedModules(c);
-        const mBase = Math.atan2(at.y, at.x);
-        ms.forEach((m, j) => {
-          const mAngle = mBase + (j - (ms.length - 1) / 2) * 0.55;
-          const mid = `m-${m.id}`;
-          nodes.push({
-            id: mid,
-            x: at.x + Math.cos(mAngle) * 105,
-            y: at.y + Math.sin(mAngle) * 105,
-            size: 52,
-            content: <span style={{ fontSize: u(17) }}>{j + 1}</span>,
-            label: m.title,
-            active: j === moduleIdx,
-            onClick: () => select(c.id, j),
-            delay: 30 * j,
-          });
-          edges.push([id, mid]);
-        });
       });
     });
   });
@@ -202,10 +150,11 @@ function Home() {
   if (pending) {
     nodes.push({
       id: 'pending',
-      ...slot(tree.length),
-      size: 80,
+      ...home('pending'),
+      size: NODE_LOOK.sphere.size,
       content: <Icon name={iconFor(pending.topic)} size={u(31)} strokeWidth={1.3} />,
       label: pending.error ? 'Ошибка' : 'Собираю курс…',
+      labelWidth: NODE_LOOK.sphere.label,
       showLabel: true,
       pulse: !pending.error,
       hidden: !!flight,
@@ -213,7 +162,7 @@ function Home() {
     edges.push(['me', 'pending']);
   }
 
-  const open = (tab: string) => selected && router.push(`/course/${selected.id}?m=${moduleIdx}&tab=${tab}`);
+  const open = (tab: string) => selected && router.push(`/course/${selected.id}?m=0&tab=${tab}`);
 
   const share = async () => {
     if (!selected) return;
@@ -230,6 +179,7 @@ function Home() {
         <LivingGraph
           nodes={nodes}
           edges={edges}
+          radius={layout.radius}
           underlay={(pos) => selected && showProgress && <ProgressRings percent={progress ?? 0} center={pos('me')} />}
         >
           {(pos) => {
@@ -242,7 +192,7 @@ function Home() {
                   anchor={anchor}
                   from={anchor}
                   title={selected.title}
-                  subtitle={modules[moduleIdx]?.title}
+                  subtitle={(selected.modules ?? []).slice().sort((a, b) => a.order - b.order)[0]?.title}
                   items={[
                     { icon: 'theory', label: 'Теория', onClick: () => open('theory') },
                     { icon: 'video', label: 'Видео', onClick: () => open('video') },
