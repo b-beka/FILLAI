@@ -202,7 +202,15 @@ body {
   }
 }
 
+/* Полоска навыка вырастает из нуля */
+.skill-bar {
+  transition: width 0.7s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .skill-bar {
+    transition: none;
+  }
   .node-in,
   .pulse-soft {
     animation: none;

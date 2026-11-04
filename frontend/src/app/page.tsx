@@ -6,8 +6,9 @@ import { LivingGraph, ProgressRings, Stage, type GraphNode } from '@/components/
 import { Icon, UserSolid } from '@/components/Icons';
 import ArrowFlight from '@/components/ArrowFlight';
 import SearchBar from '@/components/SearchBar';
+import SkillPanel from '@/components/SkillPanel';
 import TrainingPanel from '@/components/TrainingPanel';
-import { api, type Level } from '@/lib/api';
+import { api, type Level, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
@@ -31,6 +32,9 @@ function Home() {
   const [topic, setTopic] = useState('');
   const [showProgress, setShowProgress] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
+  const [showSkills, setShowSkills] = useState(false);
+  const [skills, setSkills] = useState<Skills | null>(null);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [aiReady, setAiReady] = useState(true);
   // Прямоугольник стрелки, пока она летит в граф; узел pending на это время скрыт
@@ -69,7 +73,37 @@ function Home() {
       .catch(() => setProgress(0));
   }, [showProgress, selected]);
 
+  // Выбор курса закрывает панель навыков
+  useEffect(() => {
+    if (selectedId) setShowSkills(false);
+  }, [selectedId]);
+
+  // Данные грузим при каждом открытии панели: уроки могли быть пройдены с прошлого раза
+  useEffect(() => {
+    if (!showSkills) return;
+    let alive = true;
+    setSkills(null);
+    setSkillsError(null);
+    api
+      .skills()
+      .then((s) => alive && setSkills(s))
+      .catch((e) => alive && setSkillsError(e instanceof Error ? e.message : 'Не удалось загрузить навыки'));
+    return () => {
+      alive = false;
+    };
+  }, [showSkills]);
+
   const select = (id: string | null) => router.replace(id ? `/?course=${id}` : '/', { scroll: false });
+
+  // Клик по центру: открыть или закрыть навыки и снять выбор курса (перетаскивание клик не вызывает)
+  const toggleSkills = () => {
+    if (!user) {
+      router.push('/login');
+      return;
+    }
+    setShowSkills((v) => !v);
+    if (selectedId) select(null);
+  };
 
   // Страховка: полёт не может зависнуть и держать узел скрытым дольше 1500 мс
   useEffect(() => {
@@ -106,7 +140,7 @@ function Home() {
   // x, y — домашние точки из radialLayout
   const home = (id: string) => layout.positions.get(id) ?? { x: 0, y: 0 };
   const nodes: GraphNode[] = [
-    { id: 'me', x: 0, y: 0, size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true },
+    { id: 'me', x: 0, y: 0, size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true, active: showSkills, onClick: toggleSkills },
   ];
   const edges: [string, string][] = [];
 
@@ -180,13 +214,30 @@ function Home() {
           nodes={nodes}
           edges={edges}
           radius={layout.radius}
-          underlay={(pos) => selected && showProgress && <ProgressRings percent={progress ?? 0} center={pos('me')} />}
+          underlay={(pos) =>
+            showSkills ? (
+              <ProgressRings percent={skills?.overall_percent ?? 0} center={pos('me')} />
+            ) : (
+              selected && showProgress && <ProgressRings percent={progress ?? 0} center={pos('me')} />
+            )
+          }
         >
           {(pos) => {
             const anchor = selected && pos(`c-${selected.id}`);
             return (
               <>
                 {flight && <ArrowFlight from={flight} to={pos('pending')} onDone={() => setFlight(null)} />}
+                {showSkills && (
+                  <SkillPanel
+                    anchor={pos('me') ?? { x: 0, y: 0 }}
+                    name={user ? user.full_name || user.username : 'Вы'}
+                    skills={skills?.skills ?? []}
+                    overall={skills?.overall_percent ?? 0}
+                    loading={!skills && !skillsError}
+                    error={skillsError}
+                    onClose={() => setShowSkills(false)}
+                  />
+                )}
                 {selected && anchor && (
                 <TrainingPanel
                   anchor={anchor}

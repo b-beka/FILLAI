@@ -249,3 +249,18 @@ class DiscussionReplyResponse(DiscussionReplyBase):
 DiscussionResponse.model_rebuild()
 DiscussionReplyResponse.model_rebuild()
 CourseResponse.model_rebuild()
+
+
+class SkillOut(BaseModel):
+    sphere: str
+    icon: Optional[str] = None
+    courses: int
+    completed_lessons: int
+    total_lessons: int
+    percent: int
+    level: str
+
+
+class SkillsResponse(BaseModel):
+    overall_percent: int
+    skills: List[SkillOut]

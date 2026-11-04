@@ -5,12 +5,80 @@ from uuid import UUID
 from datetime import datetime
 
 from app.database import get_db
-from app.db_models import Enrollment, StudentProgress, Lesson, Course, CourseModule
+from sqlalchemy import func
+from app.db_models import Enrollment, StudentProgress, Lesson, Course, CourseModule, Category
 from app.auth import get_current_user
 from app.db_models import User
-from app.schemas import ProgressResponse
+from app.schemas import ProgressResponse, SkillsResponse
 
 router = APIRouter(prefix="/api/progress", tags=["progress"])
+
+
+GENERAL_SPHERE = "Общее"
+
+
+def skill_level(percent: int) -> str:
+    """Уровень по проценту пройденных уроков"""
+    if percent >= 80:
+        return "Сильный"
+    if percent >= 50:
+        return "Уверенный"
+    if percent >= 25:
+        return "Базовый"
+    return "Новичок"
+
+
+@router.get("/skills", response_model=SkillsResponse)
+def get_skills(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Навыки по сферам: уроки курсов, на которые записан пользователь"""
+    enrollments = db.query(Enrollment).filter(Enrollment.user_id == current_user.id).all()
+    if not enrollments:
+        return {"overall_percent": 0, "skills": []}
+    enrollment_by_course = {e.course_id: e.id for e in enrollments}
+    course_ids = list(enrollment_by_course)
+
+    # Всего уроков по курсам и пройдено по записям — по одному запросу на всё
+    totals = dict(
+        db.query(CourseModule.course_id, func.count(Lesson.id))
+        .join(Lesson, Lesson.module_id == CourseModule.id)
+        .filter(CourseModule.course_id.in_(course_ids))
+        .group_by(CourseModule.course_id)
+        .all()
+    )
+    done_by_enrollment = dict(
+        db.query(StudentProgress.enrollment_id, func.count(StudentProgress.id))
+        .filter(StudentProgress.enrollment_id.in_(list(enrollment_by_course.values())))
+        .group_by(StudentProgress.enrollment_id)
+        .all()
+    )
+
+    spheres = {}  # название -> [иконка, курсов, пройдено, всего]
+    for course in db.query(Course).filter(Course.id.in_(course_ids)).all():
+        cat = course.category
+        root = (cat.parent if cat is not None and cat.parent_id else cat)
+        name = root.label if root is not None else GENERAL_SPHERE
+        icon = root.icon if root is not None else None
+        entry = spheres.setdefault(name, [icon, 0, 0, 0])
+        entry[1] += 1
+        entry[2] += done_by_enrollment.get(enrollment_by_course[course.id], 0)
+        entry[3] += totals.get(course.id, 0)
+
+    skills = []
+    for name, (icon, count, done, total) in spheres.items():
+        percent = done * 100 // total if total else 0
+        skills.append({
+            "sphere": name, "icon": icon, "courses": count,
+            "completed_lessons": done, "total_lessons": total,
+            "percent": percent, "level": skill_level(percent),
+        })
+    skills.sort(key=lambda s: (-s["percent"], s["sphere"]))
+
+    all_done = sum(s["completed_lessons"] for s in skills)
+    all_total = sum(s["total_lessons"] for s in skills)
+    return {"overall_percent": all_done * 100 // all_total if all_total else 0, "skills": skills}
 
 
 @router.post("/lesson/{lesson_id}/complete", status_code=status.HTTP_200_OK)

@@ -61,6 +61,21 @@ export interface Progress {
   total_lessons: number;
 }
 
+export interface Skill {
+  sphere: string;
+  icon: string | null;
+  courses: number;
+  completed_lessons: number;
+  total_lessons: number;
+  percent: number;
+  level: string;
+}
+
+export interface Skills {
+  overall_percent: number;
+  skills: Skill[];
+}
+
 export interface TestQuestion {
   question: string;
   options: string[];
@@ -187,6 +202,7 @@ export const api = {
     }),
 
   progress: (courseId: string) => request<Progress>(`/api/progress/course/${courseId}`),
+  skills: () => request<Skills>('/api/progress/skills'),
   completeLesson: (lessonId: string) => post<unknown>(`/api/progress/lesson/${lessonId}/complete`),
 
   moduleTest: (course: Course, module: Module) =>
