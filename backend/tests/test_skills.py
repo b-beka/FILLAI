@@ -120,3 +120,16 @@ def test_sorted_by_percent_then_name(client, auth_headers, db, test_user):
     make_course(db, test_user, make_category(db, "В"), lessons=2, done=2)
     names = [s["sphere"] for s in client.get("/api/progress/skills", headers=auth_headers).json()["skills"]]
     assert names == ["В", "А", "Б"]
+
+
+def test_duplicate_progress_rows_do_not_exceed_100(client, auth_headers, db, test_user):
+    """Дубли StudentProgress по одному уроку считаются один раз, процент не больше 100"""
+    course = make_course(db, test_user, make_category(db, "Языки"), lessons=2, done=2)
+    enrollment = db.query(Enrollment).filter(Enrollment.course_id == course.id).first()
+    for p in db.query(StudentProgress).filter(StudentProgress.enrollment_id == enrollment.id).all():
+        db.add(StudentProgress(enrollment_id=enrollment.id, lesson_id=p.lesson_id, completed_at=datetime.utcnow()))
+    db.commit()
+    body = client.get("/api/progress/skills", headers=auth_headers).json()
+    assert body["skills"][0]["completed_lessons"] == 2
+    assert body["skills"][0]["percent"] == 100
+    assert body["overall_percent"] == 100

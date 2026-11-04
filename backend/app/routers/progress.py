@@ -40,7 +40,7 @@ def get_skills(
     enrollment_by_course = {e.course_id: e.id for e in enrollments}
     course_ids = list(enrollment_by_course)
 
-    # Всего уроков по курсам и пройдено по записям — по одному запросу на всё
+    # Всего уроков по курсам и пройдено по записям (уникальные уроки: дубли строк не считаем) — по одному запросу на всё
     totals = dict(
         db.query(CourseModule.course_id, func.count(Lesson.id))
         .join(Lesson, Lesson.module_id == CourseModule.id)
@@ -49,7 +49,7 @@ def get_skills(
         .all()
     )
     done_by_enrollment = dict(
-        db.query(StudentProgress.enrollment_id, func.count(StudentProgress.id))
+        db.query(StudentProgress.enrollment_id, func.count(func.distinct(StudentProgress.lesson_id)))
         .filter(StudentProgress.enrollment_id.in_(list(enrollment_by_course.values())))
         .group_by(StudentProgress.enrollment_id)
         .all()
@@ -68,7 +68,7 @@ def get_skills(
 
     skills = []
     for name, (icon, count, done, total) in spheres.items():
-        percent = done * 100 // total if total else 0
+        percent = min(100, done * 100 // total) if total else 0
         skills.append({
             "sphere": name, "icon": icon, "courses": count,
             "completed_lessons": done, "total_lessons": total,
@@ -78,7 +78,7 @@ def get_skills(
 
     all_done = sum(s["completed_lessons"] for s in skills)
     all_total = sum(s["total_lessons"] for s in skills)
-    return {"overall_percent": all_done * 100 // all_total if all_total else 0, "skills": skills}
+    return {"overall_percent": min(100, all_done * 100 // all_total) if all_total else 0, "skills": skills}
 
 
 @router.post("/lesson/{lesson_id}/complete", status_code=status.HTTP_200_OK)
