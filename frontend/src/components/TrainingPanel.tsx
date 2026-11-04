@@ -58,6 +58,7 @@ export default function TrainingPanel({
         }}
         aria-label={title}
         onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
       >
         <h2 className="truncate text-center font-light" style={{ fontSize: u(20) }} title={title}>
           {title}

@@ -62,6 +62,7 @@ export default function SkillPanel({
         }}
         aria-label="Навыки"
         onPointerDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
       >
         <button onClick={onClose} aria-label="Закрыть" className="absolute hover:opacity-70" style={{ top: u(14), right: u(18) }}>
           <Icon name="close" size={u(18)} />

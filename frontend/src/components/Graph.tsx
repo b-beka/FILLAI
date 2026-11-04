@@ -285,9 +285,10 @@ export function LivingGraph({
   };
 
   return (
-    <div ref={layer} onPointerDown={startPan} onDoubleClick={reset} className="pointer-events-auto absolute inset-0 cursor-grab touch-none select-none">
+    <div ref={layer} onPointerDown={startPan} onDoubleClick={reset} className="pointer-events-auto absolute inset-0 cursor-grab select-none">
+      {/* touch-none только здесь, на узлах и кнопках: на панелях касание прокручивает список */}
       <div
-        className="absolute inset-0"
+        className="absolute inset-0 touch-none"
         style={{
           transform: `translate(${u(v.x)}, ${u(v.y)}) scale(${v.k})`,
           transformOrigin: `${u(STAGE.ox)} ${u(STAGE.oy)}`,
@@ -339,7 +340,7 @@ export function LivingGraph({
               onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
               aria-label={n.label}
               title={n.label}
-              className={`node node-in group pointer-events-auto absolute flex items-center justify-center rounded-full ${
+              className={`node node-in group pointer-events-auto absolute touch-none flex items-center justify-center rounded-full ${
                 dragging ? 'cursor-grabbing' : n.onClick ? 'cursor-pointer' : 'cursor-grab'
               } focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white ${
                 n.active ? 'ring-[3px] ring-white/80' : ''
@@ -374,7 +375,7 @@ export function LivingGraph({
       </div>
 
       {/* Управление видом */}
-      <div className="absolute flex flex-col" style={{ right: u(28), top: u(28), gap: u(10) }} onPointerDown={(e) => e.stopPropagation()}>
+      <div className="absolute flex touch-none flex-col" style={{ right: u(28), top: u(28), gap: u(10) }} onPointerDown={(e) => e.stopPropagation()}>
         {[
           { icon: 'plus' as const, label: 'Приблизить', onClick: () => zoomBy(1.25) },
           { icon: 'minus' as const, label: 'Отдалить', onClick: () => zoomBy(0.8) },
