@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Course } from './api';
-import { edgePath, isNested, radialLayout } from './layout';
+import { edgePath, fitView, isNested, radialLayout } from './layout';
 import type { Point } from './physics';
 import type { SphereGroup, SubtopicGroup } from './tree';
 
@@ -225,5 +225,38 @@ describe('edgePath', () => {
     const [, , cx] = nums(edgePath({ x: -135, y: 2 }, { x: 19, y: 2 }));
     expect(cx).toBeLessThanOrEqual(19);
     expect(cx).toBeGreaterThanOrEqual(-135);
+  });
+});
+
+// Свободная область над строкой поиска: полоса строки лежит ниже me на 410..468
+describe('fitView', () => {
+  const BAR = { top: 410, bottom: 468 };
+  const area = { left: -640, right: 640, top: -540, bottom: BAR.top - 16 };
+  const homes = (tree: SphereGroup[]) => Array.from(radialLayout(tree).positions.values());
+
+  it.each([4, 6, 8, 10, 12])('N = %i: ни один центр узла не попадает в полосу строки поиска', (n) => {
+    const points = homes(ring(n, 3));
+    const { k, x, y } = fitView(points, area);
+    for (const p of points) {
+      const sy = y + p.y * k;
+      expect(sy).toBeLessThan(BAR.top);
+      expect(sy).toBeGreaterThan(area.top);
+      expect(Math.abs(x + p.x * k)).toBeLessThan(area.right);
+    }
+    expect(k).toBeLessThanOrEqual(1);
+  });
+
+  it('одна сфера крупнее, чем при вписывании радиуса вокруг центра', () => {
+    const layout = radialLayout(ring(1, 12));
+    const old = Math.min(1, 549 / (layout.radius + 90));
+    const { k } = fitView(Array.from(layout.positions.values()), area);
+    expect(k).toBeGreaterThan(old);
+  });
+
+  it('узкая видимая область (телефон) уменьшает масштаб', () => {
+    const points = homes(ring(6, 2));
+    const wide = fitView(points, area).k;
+    const narrow = fitView(points, { ...area, left: -180, right: 180 }).k;
+    expect(narrow).toBeLessThan(wide);
   });
 });

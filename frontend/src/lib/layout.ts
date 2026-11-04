@@ -128,3 +128,31 @@ export function edgePath(parent: Point, child: Point) {
   const k = cr > pr ? pr / cr : 1;
   return `M${parent.x} ${parent.y}Q${child.x * k} ${child.y * k} ${child.x} ${child.y}`;
 }
+
+// Вписывание графа в свободную область (над строкой поиска и в пределах видимой части экрана).
+// Все числа в px макета относительно центра пользователя. Поля — запас под размер узла и подпись
+export interface Area {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+const FIT_MARGIN = { x: 70, top: 50, bottom: 80 };
+const FIT_MIN_K = 0.2;
+
+export function fitView(points: Point[], area: Area, margin = FIT_MARGIN, minK = FIT_MIN_K) {
+  if (!points.length) return { k: 1, x: 0, y: 0 };
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const l = Math.min(...xs) - margin.x;
+  const r = Math.max(...xs) + margin.x;
+  const t = Math.min(...ys) - margin.top;
+  const b = Math.max(...ys) + margin.bottom;
+  const k = Math.max(minK, Math.min(1, (area.right - area.left) / (r - l), (area.bottom - area.top) / (b - t)));
+  // Рамка графа по центру свободной области
+  return {
+    k,
+    x: (area.left + area.right) / 2 - ((l + r) / 2) * k,
+    y: (area.top + area.bottom) / 2 - ((t + b) / 2) * k,
+  };
+}

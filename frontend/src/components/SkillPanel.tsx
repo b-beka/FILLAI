@@ -22,20 +22,21 @@ export default function SkillPanel({
   anchor: { x: number; y: number };
   name: string;
   skills: Skill[];
-  overall: number;
+  overall: number | null; // null, пока навыки не загружены
   loading: boolean;
   error: string | null;
   onClose: () => void;
 }) {
   // Справа от центра; если не помещается — слева; не выходим за сцену
-  const right = anchor.x >= 0;
+  // Сторону выбираем один раз при открытии: узел «вы» покачивается около нуля, и панель не должна прыгать
+  const [right] = useState(() => anchor.x >= 0);
   const margin = 20;
   let left = right ? anchor.x + 93 : anchor.x - 93 - W;
   left = Math.min(Math.max(left, -STAGE.ox + margin), STAGE.w - STAGE.ox - W - margin);
   const top = Math.min(Math.max(anchor.y - H / 2, -STAGE.oy + margin), STAGE.h - STAGE.oy - H - 140);
   const edgeX = right ? left : left + W;
 
-  // Полоски вырастают из нуля: первый кадр рисуем пустым, затем включаем ширину
+  // Полоски вырастают из нуля: первый кадр рисуем пустым, затем включаем масштаб
   const [filled, setFilled] = useState(false);
   useEffect(() => {
     setFilled(false);
@@ -60,6 +61,7 @@ export default function SkillPanel({
           padding: `${u(28)} ${u(24)} ${u(20)}`,
         }}
         aria-label="Навыки"
+        onPointerDown={(e) => e.stopPropagation()}
       >
         <button onClick={onClose} aria-label="Закрыть" className="absolute hover:opacity-70" style={{ top: u(14), right: u(18) }}>
           <Icon name="close" size={u(18)} />
@@ -67,9 +69,11 @@ export default function SkillPanel({
         <h2 className="truncate text-center font-light" style={{ fontSize: u(20) }} title={name}>
           Навыки: {name}
         </h2>
-        <p className="text-center font-light text-white/70" style={{ fontSize: u(14), marginTop: u(4) }}>
-          Общий уровень: {overall}%
-        </p>
+        {overall !== null && !loading && !error && (
+          <p className="text-center font-light text-white/70" style={{ fontSize: u(14), marginTop: u(4) }}>
+            Общий уровень: {overall}%
+          </p>
+        )}
 
         <div className="scroll-thin flex flex-1 flex-col overflow-y-auto" style={{ gap: u(16), marginTop: u(16) }}>
           {loading && (
@@ -112,7 +116,7 @@ export default function SkillPanel({
                     className="overflow-hidden rounded-full bg-white/20"
                     style={{ height: u(6), marginTop: u(6) }}
                   >
-                    <div className="skill-bar h-full rounded-full bg-white" style={{ width: filled ? `${s.percent}%` : '0%' }} />
+                    <div className="skill-bar h-full w-full rounded-full bg-white" style={{ transform: `scaleX(${filled ? s.percent / 100 : 0})` }} />
                   </div>
                 </div>
               </div>

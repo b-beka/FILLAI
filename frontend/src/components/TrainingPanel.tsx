@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { Icon, type IconName } from './Icons';
 import { STAGE, u } from '@/lib/units';
 
@@ -31,7 +32,8 @@ export default function TrainingPanel({
   actions: PanelAction[];
 }) {
   // Справа от узла (как в макете), если не помещается — слева; не выходим за сцену
-  const right = anchor.x >= 0;
+  // Сторону выбираем один раз при открытии: узел покачивается, и панель не должна перепрыгивать
+  const [right] = useState(() => anchor.x >= 0);
   const margin = 20;
   let left = right ? anchor.x + 93 : anchor.x - 93 - W;
   left = Math.min(Math.max(left, -STAGE.ox + margin), STAGE.w - STAGE.ox - W - margin);
@@ -55,6 +57,7 @@ export default function TrainingPanel({
           padding: `${u(28)} ${u(24)} ${u(20)}`,
         }}
         aria-label={title}
+        onPointerDown={(e) => e.stopPropagation()}
       >
         <h2 className="truncate text-center font-light" style={{ fontSize: u(20) }} title={title}>
           {title}

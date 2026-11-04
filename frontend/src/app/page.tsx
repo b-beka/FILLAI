@@ -8,7 +8,7 @@ import ArrowFlight from '@/components/ArrowFlight';
 import SearchBar from '@/components/SearchBar';
 import SkillPanel from '@/components/SkillPanel';
 import TrainingPanel from '@/components/TrainingPanel';
-import { api, type Level, type Skills } from '@/lib/api';
+import { api, type Level, type Skill, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
@@ -19,6 +19,7 @@ import { u } from '@/lib/units';
 
 const MAX_COURSES = 24;
 const ARROW_RETURN = 200; // мс после посадки
+const NO_SKILLS: Skill[] = []; // стабильная ссылка: новый [] каждый кадр сбрасывал бы состояние панели
 
 // Иконка узла дерева; размер глифа — доля от размера узла
 function topicIcon(name: string, size: number) {
@@ -229,9 +230,11 @@ function Home() {
           nodes={nodes}
           edges={edges}
           radius={layout.radius}
+          avoid=".search"
           underlay={(pos) =>
             showSkills ? (
-              <ProgressRings percent={skills?.overall_percent ?? 0} center={pos('me')} />
+              // Кольца и подпись только когда навыки загружены, иначе мелькнёт ложные 0%. Подпись дублирует панель
+              skills && <ProgressRings percent={skills.overall_percent} center={pos('me')} caption={false} />
             ) : (
               selected && showProgress && <ProgressRings percent={progress ?? 0} center={pos('me')} />
             )
@@ -257,8 +260,8 @@ function Home() {
                   <SkillPanel
                     anchor={pos('me') ?? { x: 0, y: 0 }}
                     name={user ? user.full_name || user.username : 'Вы'}
-                    skills={skills?.skills ?? []}
-                    overall={skills?.overall_percent ?? 0}
+                    skills={skills?.skills ?? NO_SKILLS}
+                    overall={skills ? skills.overall_percent : null}
                     loading={!skills && !skillsError}
                     error={skillsError}
                     onClose={() => setShowSkills(false)}
@@ -266,6 +269,7 @@ function Home() {
                 )}
                 {selected && anchor && (
                 <TrainingPanel
+                  key={selected.id}
                   anchor={anchor}
                   from={anchor}
                   title={selected.title}

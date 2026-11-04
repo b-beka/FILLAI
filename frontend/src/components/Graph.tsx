@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icons';
-import { edgePath } from '@/lib/layout';
+import { edgePath, fitView, type Area } from '@/lib/layout';
 import { SPRING } from '@/lib/flightPath';
 import { kickAway, stepPhysics, type Body, type Point } from '@/lib/physics';
 import { STAGE, u } from '@/lib/units';
@@ -47,10 +47,9 @@ const ALPHA_MIN = 0.002;
 const ALPHA_DECAY = 0.985;
 const DRAG_THRESHOLD = 5;
 const ZOOM = { min: 0.35, max: 2.5 };
-// Вид вписывает граф вокруг центра пользователя: запас под подпись и полукруг внешнего узла
-const FIT_PADDING = 90;
-const FIT_SPAN = Math.min(STAGE.ox, STAGE.w - STAGE.ox, STAGE.oy, STAGE.h - STAGE.oy);
+// Вид вписывает рамку домашних точек в видимую область над строкой поиска
 const FIT_EASE = 0.08;
+const FIT_BAR_GAP = 16; // зазор между графом и строкой поиска, px макета
 // Отдача при посадке узла: докуда достаёт, мировые px, и начальная скорость соседа вплотную
 const RECOIL = { range: 340, strength: 12 };
 
@@ -58,6 +57,7 @@ export function LivingGraph({
   nodes,
   edges,
   radius = 0,
+  avoid,
   underlay,
   children,
 }: {
@@ -65,6 +65,8 @@ export function LivingGraph({
   edges: [string, string][];
   // Радиус радиальной раскладки: вид вписывает его в сцену, связи рисуются корнями. Без него связи прямые
   radius?: number;
+  // CSS-селектор элемента поверх графа (строка поиска): граф вписывается выше него
+  avoid?: string;
   // Под графом в мировых координатах (кольца прогресса), получает живые позиции
   underlay?: (pos: (id: string) => Point | undefined) => ReactNode;
   // Поверх связей в координатах сцены (панель курса), получает позиции на экране и толчок соседей от узла
@@ -82,7 +84,7 @@ export function LivingGraph({
   const [, setFrame] = useState(0);
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
-  const radiusRef = useRef(radius);
+  const avoidRef = useRef(avoid);
   // Новая домашняя точка будит симуляцию: узел плывёт на место, а не прыгает
   if (nodes !== nodesRef.current) {
     const homes = new Map(nodesRef.current.map((n) => [n.id, n]));
@@ -93,7 +95,7 @@ export function LivingGraph({
   }
   nodesRef.current = nodes;
   edgesRef.current = edges;
-  radiusRef.current = radius;
+  avoidRef.current = avoid;
 
   // Новые узлы появляются на подсказанной позиции и «будят» симуляцию
   for (const n of nodes) {
@@ -150,7 +152,30 @@ export function LivingGraph({
       pan.current = null;
       layer.current?.classList.remove('cursor-grabbing');
     };
+    // Видимая часть сцены в px макета относительно центра пользователя: холст обрезает сцену,
+    // а строка поиска закрывает низ
+    const visibleArea = (): Area | null => {
+      const rect = layer.current?.getBoundingClientRect();
+      if (!rect || !rect.width) return null;
+      const clip = layer.current?.closest('main')?.getBoundingClientRect();
+      const scale = rect.width / STAGE.w;
+      const left = Math.max(rect.left, clip?.left ?? 0);
+      const right = Math.min(rect.right, clip?.right ?? window.innerWidth);
+      const top = Math.max(rect.top, clip?.top ?? 0);
+      let bottom = Math.min(rect.bottom, clip?.bottom ?? window.innerHeight);
+      const bar = avoidRef.current ? document.querySelector(avoidRef.current)?.getBoundingClientRect() : null;
+      if (bar && bar.top < bottom) bottom = Math.max(top, bar.top - FIT_BAR_GAP * scale);
+      return {
+        left: (left - rect.left) / scale - STAGE.ox,
+        right: (right - rect.left) / scale - STAGE.ox,
+        top: (top - rect.top) / scale - STAGE.oy,
+        bottom: (bottom - rect.top) / scale - STAGE.oy,
+      };
+    };
+
     const onWheel = (e: WheelEvent) => {
+      // Колесо над панелью прокручивает её список, а не масштабирует граф
+      if ((e.target as Element | null)?.closest?.('.training-panel')) return;
       e.preventDefault();
       const p = toStage(e.clientX, e.clientY);
       if (!p) return;
@@ -177,9 +202,13 @@ export function LivingGraph({
       }
       if (fitted.current) {
         const ease = still ? 1 : FIT_EASE;
-        const target = Math.max(ZOOM.min, Math.min(1, FIT_SPAN / (radiusRef.current + FIT_PADDING)));
-        const { k, x, y } = view.current;
-        view.current = { k: k + (target - k) * ease, x: x * (1 - ease), y: y * (1 - ease) };
+        const area = visibleArea();
+        if (area) {
+          // Рамка по домашним точкам, а не по телам: вид не дёргается вместе с симуляцией
+          const target = fitView(nodesRef.current.map((n) => ({ x: n.x, y: n.y })), area);
+          const { k, x, y } = view.current;
+          view.current = { k: k + (target.k - k) * ease, x: x + (target.x - x) * ease, y: y + (target.y - y) * ease };
+        }
       }
       setFrame((f) => (f + 1) % 1e6);
       raf = requestAnimationFrame(tick);
@@ -188,12 +217,14 @@ export function LivingGraph({
     const el = layer.current;
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
     el?.addEventListener('wheel', onWheel, { passive: false });
     raf = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
       el?.removeEventListener('wheel', onWheel);
     };
   }, [toStage]);
@@ -366,7 +397,7 @@ export function LivingGraph({
 }
 
 // Кольца уровня владения навыком — кадр «MacBook Pro 16 - 1»: Ø691 / Ø523 / внутренний диск растёт с прогрессом
-export function ProgressRings({ percent, center = { x: 0, y: 0 } }: { percent: number; center?: Point }) {
+export function ProgressRings({ percent, center = { x: 0, y: 0 }, caption = true }: { percent: number; center?: Point; caption?: boolean }) {
   const inner = 200 + (Math.max(0, Math.min(100, percent)) / 100) * 300;
   const ring = (d: number, color: string) => (
     <div
@@ -379,12 +410,14 @@ export function ProgressRings({ percent, center = { x: 0, y: 0 } }: { percent: n
       {ring(691, 'var(--ring-1)')}
       {ring(523, 'var(--ring-2)')}
       {ring(inner, 'var(--ring-3)')}
-      <p
-        className="absolute -translate-x-1/2 whitespace-nowrap font-light text-ink/80"
-        style={{ left: u(STAGE.ox + center.x), top: u(STAGE.oy + center.y + 360), fontSize: u(18) }}
-      >
-        Уровень владения: {percent}%
-      </p>
+      {caption && (
+        <p
+          className="absolute -translate-x-1/2 whitespace-nowrap font-light text-ink/80"
+          style={{ left: u(STAGE.ox + center.x), top: u(STAGE.oy + center.y + 360), fontSize: u(18) }}
+        >
+          Уровень владения: {percent}%
+        </p>
+      )}
     </div>
   );
 }

@@ -245,7 +245,6 @@ body {
     height: 300px !important;
     transform: none !important;
     animation: none !important;
-    z-index: 10;
   }
   .training-link {
     display: none;
@@ -263,7 +262,14 @@ body {
 
 /* Полоска навыка вырастает из нуля */
 .skill-bar {
-  transition: width 0.7s ease-out;
+  transform-origin: left center;
+  transition: transform 0.7s ease-out;
+  will-change: transform;
+}
+
+/* Панель выше узлов графа (у них transform) и ниже стрелки отправки (19/20), на любой ширине */
+.training-panel {
+  z-index: 15;
 }
 
 @media (prefers-reduced-motion: reduce) {
