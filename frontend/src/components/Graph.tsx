@@ -59,6 +59,7 @@ export function LivingGraph({
   radius = 0,
   avoid,
   underlay,
+  onNodeMoved,
   children,
 }: {
   nodes: GraphNode[];
@@ -69,6 +70,9 @@ export function LivingGraph({
   avoid?: string;
   // Под графом в мировых координатах (кольца прогресса), получает живые позиции
   underlay?: (pos: (id: string) => Point | undefined) => ReactNode;
+  // Узел перетащили и отпустили. Хозяин графа делает эту точку новым домом, и узел остаётся на месте.
+  // Без обработчика отпущенный узел возвращается домой
+  onNodeMoved?: (id: string, p: Point) => void;
   // Поверх связей в координатах сцены (панель курса), получает позиции на экране и толчок соседей от узла
   children?: (pos: (id: string) => Point | undefined, recoil: (id: string) => void) => ReactNode;
 }) {
@@ -85,6 +89,7 @@ export function LivingGraph({
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   const avoidRef = useRef(avoid);
+  const onNodeMovedRef = useRef(onNodeMoved);
   // Новая домашняя точка будит симуляцию: узел плывёт на место, а не прыгает
   if (nodes !== nodesRef.current) {
     const homes = new Map(nodesRef.current.map((n) => [n.id, n]));
@@ -96,6 +101,7 @@ export function LivingGraph({
   nodesRef.current = nodes;
   edgesRef.current = edges;
   avoidRef.current = avoid;
+  onNodeMovedRef.current = onNodeMoved;
 
   // Новые узлы появляются на подсказанной позиции и «будят» симуляцию
   for (const n of nodes) {
@@ -147,10 +153,15 @@ export function LivingGraph({
       }
     };
     const onUp = () => {
-      if (drag.current?.moved) suppressClick.current = drag.current.id;
+      const dropped = drag.current?.moved ? drag.current.id : null;
       drag.current = null;
       pan.current = null;
       layer.current?.classList.remove('cursor-grabbing');
+      if (!dropped) return;
+      suppressClick.current = dropped;
+      const b = bodies.current.get(dropped);
+      // Только при отпускании: во время перетаскивания дома не меняются, и вид не дёргается
+      if (b) onNodeMovedRef.current?.(dropped, { x: b.x, y: b.y });
     };
     // Видимая часть сцены в px макета относительно центра пользователя: холст обрезает сцену,
     // а строка поиска закрывает низ
@@ -200,11 +211,13 @@ export function LivingGraph({
         stepPhysics(bodies.current, list, edgesRef.current, a, pinned);
         alpha.current = drag.current ? Math.max(a, 0.3) : a * ALPHA_DECAY;
       }
-      if (fitted.current) {
+      // Пока узел в руке, вид стоит: иначе точка под курсором уезжала бы от него
+      if (fitted.current && !drag.current?.moved) {
         const ease = still ? 1 : FIT_EASE;
         const area = visibleArea();
         if (area) {
-          // Рамка по домашним точкам, а не по телам: вид не дёргается вместе с симуляцией
+          // Рамка по домашним точкам, а не по телам: вид не дёргается вместе с симуляцией,
+          // а узел, брошенный далеко, становится домом и остаётся в кадре
           const target = fitView(nodesRef.current.map((n) => ({ x: n.x, y: n.y })), area);
           const { k, x, y } = view.current;
           view.current = { k: k + (target.k - k) * ease, x: x + (target.x - x) * ease, y: y + (target.y - y) * ease };

@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { LivingGraph, ProgressRings, Stage, type GraphNode } from '@/components/Graph';
+import { LivingGraph, ProgressRings, Stage, type GraphNode, type Point } from '@/components/Graph';
 import { Icon, UserSolid } from '@/components/Icons';
 import ArrowFlight from '@/components/ArrowFlight';
 import SearchBar from '@/components/SearchBar';
@@ -13,7 +13,8 @@ import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
 import { TopicIcon } from '@/lib/topicIcons';
-import { isNested, NODE_LOOK, radialLayout } from '@/lib/layout';
+import { homePoints, isNested, NODE_LOOK, radialLayout, rememberPosition } from '@/lib/layout';
+import { usePreferences } from '@/lib/preferences';
 import { buildTree } from '@/lib/tree';
 import { u } from '@/lib/units';
 
@@ -31,6 +32,7 @@ function Home() {
   const params = useSearchParams();
   const { user } = useAuth();
   const { courses, pending, generate, dismissError } = useCourses();
+  const { prefs, update } = usePreferences();
   const [topic, setTopic] = useState('');
   const [showProgress, setShowProgress] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -56,6 +58,7 @@ function Home() {
   const tree = useMemo(() => buildTree(visible), [visible]);
   const hasPending = !!pending;
   const layout = useMemo(() => radialLayout(tree, hasPending ? ['pending'] : []), [tree, hasPending]);
+  const homes = useMemo(() => homePoints(layout.positions, prefs.positions, prefs.graphMode), [layout, prefs.positions, prefs.graphMode]);
 
   // Тема, введённая до входа в аккаунт (см. /login?topic=)
   useEffect(() => {
@@ -152,12 +155,15 @@ function Home() {
   };
 
   // Узлы графа: вы → сферы → подтемы → курсы. Подтема с одним курсом узла не получает.
-  // x, y — домашние точки из radialLayout
-  const home = (id: string) => layout.positions.get(id) ?? { x: 0, y: 0 };
+  // x, y — домашние точки: сохранённая позиция или расчётная из radialLayout
+  const home = (id: string) => homes.get(id) ?? { x: 0, y: 0 };
   const nodes: GraphNode[] = [
-    { id: 'me', x: 0, y: 0, size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true, active: showSkills, onClick: toggleSkills },
+    { id: 'me', ...home('me'), size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true, active: showSkills, onClick: toggleSkills },
   ];
   const edges: [string, string][] = [];
+
+  // Свободный режим: отпущенный узел остаётся на месте. В фиксированном обработчика нет, узел возвращается
+  const keepPosition = (id: string, p: Point) => update({ positions: rememberPosition(prefs.positions, id, p) });
 
   tree.forEach((sp, si) => {
     const spId = `sp-${sp.key}`;
@@ -241,6 +247,7 @@ function Home() {
           edges={edges}
           radius={layout.radius}
           avoid=".search"
+          onNodeMoved={prefs.graphMode === 'free' ? keepPosition : undefined}
           underlay={(pos) =>
             showSkills ? (
               // Кольца и подпись только когда навыки загружены, иначе мелькнёт ложные 0%. Подпись дублирует панель

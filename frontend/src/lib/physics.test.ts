@@ -127,3 +127,21 @@ describe('kickAway', () => {
     expect(bodies.get('same')).toEqual({ x: 0, y: 0, vx: 0, vy: 0 });
   });
 });
+
+describe('перетаскивание в свободном режиме', () => {
+  it('сосед лишь слегка тянется за узлом, а после отпускания возвращается; узел остаётся на новом доме', () => {
+    const bodies = bodiesAt(NODES);
+    const dragged = bodies.get('a')!;
+    Object.assign(dragged, { x: 300, y: -500 });
+    run(bodies, NODES, EDGES, 120, 'a', 0.3);
+    const child = NODES.find((n) => n.id === 'c')!;
+    expect(offHome(bodies, child)).toBeGreaterThan(0.5);
+    expect(offHome(bodies, child)).toBeLessThan(60);
+
+    // Отпускание: дом узла переезжает в точку, где его бросили
+    const dropped = NODES.map((n) => (n.id === 'a' ? { ...n, x: 300, y: -500 } : n));
+    run(bodies, dropped, EDGES, 400);
+    expect(offHome(bodies, dropped.find((n) => n.id === 'a')!)).toBeLessThan(1);
+    dropped.forEach((n) => expect(offHome(bodies, n)).toBeLessThan(5));
+  });
+});

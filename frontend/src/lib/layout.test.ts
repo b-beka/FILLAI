@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Course } from './api';
-import { edgePath, fitView, isNested, radialLayout } from './layout';
+import { edgePath, fitView, homePoints, isNested, POSITIONS_LIMIT, radialLayout, rememberPosition } from './layout';
 import type { Point } from './physics';
 import type { SphereGroup, SubtopicGroup } from './tree';
 
@@ -258,5 +258,107 @@ describe('fitView', () => {
     const wide = fitView(points, area).k;
     const narrow = fitView(points, { ...area, left: -180, right: 180 }).k;
     expect(narrow).toBeLessThan(wide);
+  });
+});
+
+describe('homePoints', () => {
+  const auto = new Map<string, Point>([
+    ['me', { x: 0, y: 0 }],
+    ['sp-a', { x: 100, y: 200 }],
+  ]);
+
+  it('free: сохранённая позиция важнее расчётной', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 7, y: 8 } }, 'free');
+    expect(homes.get('sp-a')).toEqual({ x: 7, y: 8 });
+  });
+
+  it('free: без сохранённой позиции остаётся расчётная', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 7, y: 8 } }, 'free');
+    expect(homes.get('me')).toEqual({ x: 0, y: 0 });
+  });
+
+  it('free: центр тоже можно поставить в другое место', () => {
+    expect(homePoints(auto, { me: { x: -50, y: 30 } }, 'free').get('me')).toEqual({ x: -50, y: 30 });
+  });
+
+  it('fixed: сохранённые позиции не действуют', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 7, y: 8 }, me: { x: 1, y: 1 } }, 'fixed');
+    expect(homes.get('sp-a')).toEqual({ x: 100, y: 200 });
+    expect(homes.get('me')).toEqual({ x: 0, y: 0 });
+  });
+
+  it('узел, которого нет в графе, не появляется', () => {
+    const homes = homePoints(auto, { 'c-gone': { x: 1, y: 2 } }, 'free');
+    expect(homes.has('c-gone')).toBe(false);
+    expect(homes.size).toBe(2);
+  });
+
+  it('NaN и бесконечность в позиции игнорируются', () => {
+    expect(homePoints(auto, { 'sp-a': { x: Number.NaN, y: 8 } }, 'free').get('sp-a')).toEqual({ x: 100, y: 200 });
+    expect(homePoints(auto, { 'sp-a': { x: 7, y: Number.POSITIVE_INFINITY } }, 'free').get('sp-a')).toEqual({ x: 100, y: 200 });
+  });
+
+  it('новый курс встаёт на расчётное место и не двигает сохранённые узлы', () => {
+    const saved = { 'sp-s0': { x: 900, y: 900 } };
+    const before = homePoints(radialLayout(ring(3)).positions, saved, 'free');
+    const after = homePoints(radialLayout(ring(3), ['pending']).positions, saved, 'free');
+    expect(before.get('sp-s0')).toEqual({ x: 900, y: 900 });
+    expect(after.get('sp-s0')).toEqual({ x: 900, y: 900 });
+    expect(after.get('pending')).toEqual(radialLayout(ring(3), ['pending']).positions.get('pending'));
+  });
+
+  it('вид вписывается по итоговым домам: дальний узел остаётся в рамке', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 2000, y: 0 } }, 'free');
+    const area = { left: -500, top: -500, right: 500, bottom: 500 };
+    const view = fitView(Array.from(homes.values()), area);
+    expect(view.x + 2000 * view.k).toBeLessThanOrEqual(area.right);
+    expect(view.x).toBeGreaterThanOrEqual(area.left);
+  });
+});
+
+describe('rememberPosition', () => {
+  const full = () => Object.fromEntries(Array.from({ length: POSITIONS_LIMIT }, (_, i) => [`c-${i}`, { x: i, y: i }]));
+
+  it('добавляет узел и не меняет исходную карту', () => {
+    const before = { 'sp-a': { x: 1, y: 2 } };
+    const after = rememberPosition(before, 'me', { x: 3, y: 4 });
+    expect(after).toEqual({ 'sp-a': { x: 1, y: 2 }, me: { x: 3, y: 4 } });
+    expect(before).toEqual({ 'sp-a': { x: 1, y: 2 } });
+  });
+
+  it('обновляет уже сохранённый узел', () => {
+    expect(rememberPosition({ me: { x: 1, y: 1 } }, 'me', { x: 2, y: 2 })).toEqual({ me: { x: 2, y: 2 } });
+  });
+
+  it('на пределе вытесняет самый старый узел', () => {
+    const after = rememberPosition(full(), 'c-new', { x: 9, y: 9 });
+    expect(Object.keys(after)).toHaveLength(POSITIONS_LIMIT);
+    expect(after['c-new']).toEqual({ x: 9, y: 9 });
+    expect(after['c-0']).toBeUndefined();
+    expect(after['c-1']).toBeDefined();
+  });
+
+  it('на пределе повторное перемещение никого не вытесняет, а узел становится самым свежим', () => {
+    const moved = rememberPosition(full(), 'c-0', { x: 9, y: 9 });
+    expect(Object.keys(moved)).toHaveLength(POSITIONS_LIMIT);
+    expect(moved['c-1']).toBeDefined();
+    const next = rememberPosition(moved, 'c-new', { x: 1, y: 1 });
+    expect(next['c-0']).toEqual({ x: 9, y: 9 });
+    expect(next['c-1']).toBeUndefined();
+  });
+
+  it('карта сверх предела урезается до него', () => {
+    const over = { ...full(), 'c-extra': { x: 0, y: 0 } };
+    expect(Object.keys(rememberPosition(over, 'me', { x: 1, y: 1 }))).toHaveLength(POSITIONS_LIMIT);
+  });
+
+  it('pending не сохраняется', () => {
+    const before = { me: { x: 1, y: 1 } };
+    expect(rememberPosition(before, 'pending', { x: 5, y: 5 })).toBe(before);
+  });
+
+  it('нечисловая точка не сохраняется', () => {
+    const before = { me: { x: 1, y: 1 } };
+    expect(rememberPosition(before, 'sp-a', { x: Number.NaN, y: 5 })).toBe(before);
   });
 });

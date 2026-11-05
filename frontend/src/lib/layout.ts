@@ -1,4 +1,5 @@
 import type { Point } from './physics';
+import type { GraphMode, Positions } from './preferences';
 import type { SphereGroup, SubtopicGroup } from './tree';
 
 // Сферы стоят в вершинах невидимого правильного многоугольника, дети расходятся наружу корнями
@@ -117,6 +118,33 @@ export function radialLayout(tree: SphereGroup[], extraSpheres: string[] = []) {
 
   const radius = Math.max(...Array.from(positions.values()).map((p) => Math.hypot(p.x, p.y)));
   return { positions, radius };
+}
+
+const isPoint = (p: Point | undefined): p is Point => !!p && Number.isFinite(p.x) && Number.isFinite(p.y);
+
+// Домашние точки графа. Свободный режим: сохранённая позиция важнее расчётной.
+// Фиксированный: только расчётные, ручная расстановка лежит нетронутой и вернётся при выключении.
+// Берём только узлы из раскладки, поэтому позиции удалённых курсов просто не действуют
+export function homePoints(auto: Map<string, Point>, positions: Positions, mode: GraphMode) {
+  const homes = new Map(auto);
+  if (mode !== 'free') return homes;
+  auto.forEach((_, id) => {
+    const saved = positions[id];
+    if (isPoint(saved)) homes.set(id, { x: saved.x, y: saved.y });
+  });
+  return homes;
+}
+
+// Столько же принимает бэкенд (schemas.py), больше запрос отклоняется целиком
+export const POSITIONS_LIMIT = 200;
+
+// Новая карта позиций после отпускания узла. Порядок ключей — от старых к свежим, поэтому
+// перемещённый узел встаёт в конец, а на пределе вытесняется тот, кого не трогали дольше всех.
+// pending — временный узел генерации, у него нет постоянного места
+export function rememberPosition(positions: Positions, id: string, p: Point): Positions {
+  if (id === 'pending' || !isPoint(p)) return positions;
+  const kept = Object.entries(positions).filter(([key]) => key !== id);
+  return Object.fromEntries([...kept.slice(Math.max(0, kept.length - POSITIONS_LIMIT + 1)), [id, { x: p.x, y: p.y }]]);
 }
 
 // Связь-корень: выходит из родителя вдоль его окружности и уходит наружу к ребёнку.
