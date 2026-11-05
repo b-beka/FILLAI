@@ -332,6 +332,8 @@ export function LivingGraph({
 
   const startDrag = (id: string) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    // На касании после перетаскивания click не приходит, и метка остаётся: новый жест её сбрасывает
+    suppressClick.current = null;
     e.stopPropagation();
     if (level) return;
     const p = toStage(e.clientX, e.clientY);
@@ -339,6 +341,7 @@ export function LivingGraph({
   };
   const startPan = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    suppressClick.current = null;
     if (level) {
       backgroundDown.current = true;
       return;
@@ -440,7 +443,7 @@ export function LivingGraph({
                 dragging ? 'cursor-grabbing' : n.onClick ? 'cursor-pointer' : level ? 'cursor-default' : 'cursor-grab'
               } focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white ${
                 n.active ? 'ring-[3px] ring-white/80' : ''
-              } ${n.pulse ? 'pulse-soft' : ''} ${n.pop ? 'node-pop' : ''}`}
+              } ${n.pulse && !n.faded ? 'pulse-soft' : ''} ${n.pop && !n.faded ? 'node-pop' : ''}`}
               style={{
                 left: u(STAGE.ox + b.x),
                 top: u(STAGE.oy + b.y),

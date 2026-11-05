@@ -141,6 +141,12 @@ body {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
 }
 
+/* Серебро: белая подпись на светло-серой панели даёт контраст 2.8:1, на тёмной плашке около 10:1 */
+:root:not([data-theme]) .level-bar,
+:root[data-theme='silver'] .level-bar {
+  background: linear-gradient(160deg, rgba(64, 64, 64, 0.96) 0%, rgba(48, 48, 48, 0.96) 100%);
+}
+
 /* Стекло: у страницы тот же холст, чтобы боковой панели было что размывать */
 :root[data-theme='glass'] body {
   background: var(--canvas-flat) fixed;
