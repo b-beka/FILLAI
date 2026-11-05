@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Course } from './api';
-import { edgePath, fitView, homePoints, isNested, POSITIONS_LIMIT, radialLayout, rememberPosition } from './layout';
+import { edgePath, fitView, homePoints, isNested, POSITIONS_LIMIT, radialLayout, rememberPosition, shouldKeepFit } from './layout';
 import type { Point } from './physics';
 import type { SphereGroup, SubtopicGroup } from './tree';
 
@@ -352,6 +352,25 @@ describe('rememberPosition', () => {
     expect(Object.keys(rememberPosition(over, 'me', { x: 1, y: 1 }))).toHaveLength(POSITIONS_LIMIT);
   });
 
+  it('с известным списком узлов убирает позиции исчезнувших, но не сам узел', () => {
+    const before = { 'c-gone': { x: 1, y: 1 }, 'sp-a': { x: 2, y: 2 } };
+    expect(rememberPosition(before, 'me', { x: 3, y: 3 }, new Set(['me', 'sp-a']))).toEqual({ 'sp-a': { x: 2, y: 2 }, me: { x: 3, y: 3 } });
+    expect(rememberPosition(before, 'me', { x: 3, y: 3 }, new Set(['sp-a']))).toEqual({ 'sp-a': { x: 2, y: 2 }, me: { x: 3, y: 3 } });
+  });
+
+  it('без списка узлов ничего не убирает: курсы могли ещё не загрузиться', () => {
+    const before = { 'c-1': { x: 1, y: 1 } };
+    expect(rememberPosition(before, 'me', { x: 3, y: 3 })).toEqual({ 'c-1': { x: 1, y: 1 }, me: { x: 3, y: 3 } });
+  });
+
+  it('очистка освобождает место: на пределе живой узел не вытесняется', () => {
+    const live = new Set(Object.keys(full()).slice(1));
+    const after = rememberPosition(full(), 'c-new', { x: 9, y: 9 }, live);
+    expect(after['c-1']).toBeDefined();
+    expect(after['c-0']).toBeUndefined();
+    expect(Object.keys(after)).toHaveLength(POSITIONS_LIMIT);
+  });
+
   it('pending не сохраняется', () => {
     const before = { me: { x: 1, y: 1 } };
     expect(rememberPosition(before, 'pending', { x: 5, y: 5 })).toBe(before);
@@ -360,5 +379,20 @@ describe('rememberPosition', () => {
   it('нечисловая точка не сохраняется', () => {
     const before = { me: { x: 1, y: 1 } };
     expect(rememberPosition(before, 'sp-a', { x: Number.NaN, y: 5 })).toBe(before);
+  });
+});
+
+describe('shouldKeepFit', () => {
+  it('узел остался там, где его бросили: вид замирает', () => {
+    expect(shouldKeepFit(true, true)).toBe(false);
+  });
+
+  it('узел вернётся домой: вид остаётся вписанным', () => {
+    expect(shouldKeepFit(true, false)).toBe(true);
+  });
+
+  it('вид, который человек уже двигал, сам не вписывается', () => {
+    expect(shouldKeepFit(false, false)).toBe(false);
+    expect(shouldKeepFit(false, true)).toBe(false);
   });
 });

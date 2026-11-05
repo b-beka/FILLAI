@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icons';
-import { edgePath, fitView, type Area } from '@/lib/layout';
+import { edgePath, fitView, shouldKeepFit, type Area } from '@/lib/layout';
 import { SPRING } from '@/lib/flightPath';
 import { kickAway, stepPhysics, type Body, type Point } from '@/lib/physics';
 import { STAGE, u } from '@/lib/units';
@@ -80,7 +80,7 @@ export function LivingGraph({
   const bodies = useRef(new Map<string, Body>());
   const alpha = useRef(1);
   const view = useRef<View>({ k: 1, x: 0, y: 0 });
-  const fitted = useRef(true); // пользователь сам не менял зум и сдвиг
+  const fitted = useRef(true); // вид сам вписывается: человек не менял зум и сдвиг и не расставлял узлы
   const drag = useRef<{ id: string; start: Point; moved: boolean } | null>(null);
   const pan = useRef<{ start: Point; from: View } | null>(null);
   const suppressClick = useRef<string | null>(null);
@@ -159,8 +159,10 @@ export function LivingGraph({
       layer.current?.classList.remove('cursor-grabbing');
       if (!dropped) return;
       suppressClick.current = dropped;
+      const stays = !!onNodeMovedRef.current;
+      fitted.current = shouldKeepFit(fitted.current, stays);
       const b = bodies.current.get(dropped);
-      // Только при отпускании: во время перетаскивания дома не меняются, и вид не дёргается
+      // Только при отпускании: дом меняется один раз, а не на каждое движение
       if (b) onNodeMovedRef.current?.(dropped, { x: b.x, y: b.y });
     };
     // Видимая часть сцены в px макета относительно центра пользователя: холст обрезает сцену,
@@ -217,7 +219,7 @@ export function LivingGraph({
         const area = visibleArea();
         if (area) {
           // Рамка по домашним точкам, а не по телам: вид не дёргается вместе с симуляцией,
-          // а узел, брошенный далеко, становится домом и остаётся в кадре
+          // а «Вернуть вид» покажет и узел, брошенный далеко
           const target = fitView(nodesRef.current.map((n) => ({ x: n.x, y: n.y })), area);
           const { k, x, y } = view.current;
           view.current = { k: k + (target.k - k) * ease, x: x + (target.x - x) * ease, y: y + (target.y - y) * ease };

@@ -12,6 +12,7 @@ interface Pending {
 interface CoursesState {
   courses: Course[];
   loading: boolean;
+  loaded: boolean; // список получен с сервера; пустой courses без этого флага ничего не значит
   pending: Pending | null;
   reload: () => Promise<void>;
   generate: (topic: string, level: Level, files?: { name: string; content: string }[]) => Promise<string | null>;
@@ -24,9 +25,11 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
 
   const reload = useCallback(async () => {
+    setLoaded(false);
     if (!user) {
       setCourses([]);
       return;
@@ -34,6 +37,7 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       setCourses(await api.myCourses());
+      setLoaded(true);
     } finally {
       setLoading(false);
     }
@@ -63,7 +67,7 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
   const dismissError = useCallback(() => setPending(null), []);
 
   return (
-    <CoursesContext.Provider value={{ courses, loading, pending, reload, generate, dismissError }}>{children}</CoursesContext.Provider>
+    <CoursesContext.Provider value={{ courses, loading, loaded, pending, reload, generate, dismissError }}>{children}</CoursesContext.Provider>
   );
 }
 

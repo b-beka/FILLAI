@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, tokens, type RemotePrefs } from './api';
 import { useAuth } from './auth';
+import { POSITIONS_LIMIT } from './layout';
 
 export const THEMES = [
   { id: 'silver', label: 'Серебро', swatch: 'linear-gradient(125deg, #303030, #6a6a6a 50%, #303030)' },
@@ -25,7 +26,6 @@ export type PrefsUpdate = Partial<Prefs>;
 export const DEFAULT_PREFS: Prefs = { theme: 'silver', glassBlur: 20, graphMode: 'free', positions: {} };
 export const BLUR_MIN = 0;
 export const BLUR_MAX = 40;
-const MAX_POSITIONS = 200;
 
 const PREFS_KEY = 'fill-prefs';
 const OWNER_KEY = 'fill-prefs-owner';
@@ -40,12 +40,12 @@ function cleanBlur(v: unknown, fallback: number): number {
   return isNum(v) ? Math.min(BLUR_MAX, Math.max(BLUR_MIN, Math.round(v))) : fallback;
 }
 
-// Оставляет только конечные координаты и не больше MAX_POSITIONS узлов (как проверяет бэкенд)
+// Оставляет только конечные координаты и не больше POSITIONS_LIMIT узлов (как проверяет бэкенд)
 function cleanPositions(v: unknown): Positions {
   const out: Positions = {};
   if (!v || typeof v !== 'object') return out;
   for (const [id, p] of Object.entries(v as Record<string, unknown>)) {
-    if (Object.keys(out).length >= MAX_POSITIONS) break;
+    if (Object.keys(out).length >= POSITIONS_LIMIT) break;
     const pos = p as { x?: unknown; y?: unknown } | null;
     if (pos && isNum(pos.x) && isNum(pos.y)) out[id] = { x: pos.x, y: pos.y };
   }

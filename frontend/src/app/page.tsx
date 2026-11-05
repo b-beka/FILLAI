@@ -31,8 +31,11 @@ function Home() {
   const router = useRouter();
   const params = useSearchParams();
   const { user } = useAuth();
-  const { courses, pending, generate, dismissError } = useCourses();
+  const { courses, loaded, pending, generate, dismissError } = useCourses();
   const { prefs, update } = usePreferences();
+  // Свежая карта позиций: два быстрых отпускания не должны затереть друг друга
+  const positions = useRef(prefs.positions);
+  positions.current = prefs.positions;
   const [topic, setTopic] = useState('');
   const [showProgress, setShowProgress] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -163,7 +166,11 @@ function Home() {
   const edges: [string, string][] = [];
 
   // Свободный режим: отпущенный узел остаётся на месте. В фиксированном обработчика нет, узел возвращается
-  const keepPosition = (id: string, p: Point) => update({ positions: rememberPosition(prefs.positions, id, p) });
+  // Пока курсы не загружены, пустой граф не значит, что узлы исчезли: чистим только по полному списку
+  const keepPosition = (id: string, p: Point) => {
+    positions.current = rememberPosition(positions.current, id, p, loaded ? new Set(nodes.map((n) => n.id)) : undefined);
+    update({ positions: positions.current });
+  };
 
   tree.forEach((sp, si) => {
     const spId = `sp-${sp.key}`;

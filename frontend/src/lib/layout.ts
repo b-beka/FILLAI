@@ -140,12 +140,18 @@ export const POSITIONS_LIMIT = 200;
 
 // Новая карта позиций после отпускания узла. Порядок ключей — от старых к свежим, поэтому
 // перемещённый узел встаёт в конец, а на пределе вытесняется тот, кого не трогали дольше всех.
-// pending — временный узел генерации, у него нет постоянного места
-export function rememberPosition(positions: Positions, id: string, p: Point): Positions {
+// pending — временный узел генерации, у него нет постоянного места.
+// live — узлы графа: позиции исчезнувших убираются. Передавать только когда список курсов загружен,
+// иначе медленная загрузка сотрёт расстановку
+export function rememberPosition(positions: Positions, id: string, p: Point, live?: ReadonlySet<string>): Positions {
   if (id === 'pending' || !isPoint(p)) return positions;
-  const kept = Object.entries(positions).filter(([key]) => key !== id);
+  const kept = Object.entries(positions).filter(([key]) => key !== id && (!live || live.has(key)));
   return Object.fromEntries([...kept.slice(Math.max(0, kept.length - POSITIONS_LIMIT + 1)), [id, { x: p.x, y: p.y }]]);
 }
+
+// Брошенный узел остался на месте: вид замирает, иначе весь граф уехал бы из-под руки.
+// Вписывание вернётся только по кнопке «Вернуть вид»
+export const shouldKeepFit = (fitted: boolean, nodeStays: boolean) => fitted && !nodeStays;
 
 // Связь-корень: выходит из родителя вдоль его окружности и уходит наружу к ребёнку.
 // Контрольная точка — на радиусе родителя под углом ребёнка. Ребёнок ближе к центру,

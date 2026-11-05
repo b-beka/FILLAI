@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { canSend, fitsKeepalive, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, toRemotePatch, type Prefs } from './preferences';
+import { POSITIONS_LIMIT } from './layout';
+import { canSend, fitsKeepalive, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, sanitize, toRemotePatch, type Prefs } from './preferences';
 
 const local = (p: Partial<Prefs> = {}): Prefs => ({ ...DEFAULT_PREFS, ...p });
+
+describe('sanitize', () => {
+  it('хранит не больше позиций, чем принимает бэкенд', () => {
+    const positions = Object.fromEntries(Array.from({ length: POSITIONS_LIMIT + 1 }, (_, i) => [`c-${i}`, { x: i, y: i }]));
+    expect(Object.keys(sanitize({ positions }).positions)).toHaveLength(POSITIONS_LIMIT);
+  });
+});
 
 describe('mergePreferences', () => {
   it('удалённые значения важнее после входа', () => {
