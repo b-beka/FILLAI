@@ -71,10 +71,14 @@ class UserResponse(UserBase):
     subscription_plan: str
     generations_count: int
     subscription_expires_at: Optional[datetime] = None
-    preferences: Optional[Dict[str, Any]] = None
 
     class Config:
         from_attributes = True
+
+
+class MeResponse(UserResponse):
+    # Настройки видны только владельцу: поле есть лишь в ответе GET /me, не в публичном профиле
+    preferences: Optional[Dict[str, Any]] = None
 
 
 class Token(BaseModel):

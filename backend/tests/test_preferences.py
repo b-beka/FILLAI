@@ -145,3 +145,17 @@ def test_browser_may_send_patch(client):
     )
     assert response.status_code == 200
     assert "PATCH" in response.headers["access-control-allow-methods"]
+
+
+def test_public_profile_hides_preferences(client, auth_headers, test_user):
+    client.patch(URL, json={"theme": "glass", "positions": {"a": {"x": 1, "y": 2}}}, headers=auth_headers)
+    # Публичный профиль доступен без входа и не должен отдавать настройки
+    r = client.get(f"/api/users/{test_user.id}")
+    assert r.status_code == 200
+    assert "preferences" not in r.json()
+    # Собственное изменение профиля тоже не возвращает настройки
+    r = client.put(f"/api/users/{test_user.id}", json={"bio": "hi"}, headers=auth_headers)
+    assert r.status_code == 200
+    assert "preferences" not in r.json()
+    # А /me по-прежнему отдаёт
+    assert client.get("/api/auth/me", headers=auth_headers).json()["preferences"]["theme"] == "glass"

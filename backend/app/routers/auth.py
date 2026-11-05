@@ -7,7 +7,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
 from app.db_models import User
-from app.schemas import UserCreate, UserResponse, UserLogin, Token, PreferencesUpdate
+from app.schemas import UserCreate, UserResponse, MeResponse, UserLogin, Token, PreferencesUpdate
 from app.auth import (
     authenticate_user,
     get_password_hash,
@@ -197,7 +197,7 @@ async def refresh_token(refresh_token: str, db: Session = Depends(get_db)):
     }
 
 
-@router.get("/me", response_model=UserResponse)
+@router.get("/me", response_model=MeResponse)
 async def get_current_user_info(current_user: User = Depends(get_current_user)):
     """Get current user information"""
     return current_user
