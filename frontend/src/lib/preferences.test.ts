@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { POSITIONS_LIMIT } from './layout';
-import { canSend, fitsKeepalive, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, sanitize, toRemotePatch, type Prefs } from './preferences';
+import { canSend, failureKind, fitsKeepalive, parseUnsaved, retryDelay, serializeUnsaved, unsavedFor, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, sanitize, toRemotePatch, type Prefs } from './preferences';
 
 const local = (p: Partial<Prefs> = {}): Prefs => ({ ...DEFAULT_PREFS, ...p });
 
@@ -51,9 +51,54 @@ describe('mergePreferences', () => {
 });
 
 describe('toRemotePatch', () => {
-  it('переводит имена и сбрасывает пустые позиции в null', () => {
+  it('переводит имена полей', () => {
     expect(toRemotePatch({ glassBlur: 8, graphMode: 'free' })).toEqual({ glass_blur: 8, graph_mode: 'free' });
-    expect(toRemotePatch({ positions: {} })).toEqual({ positions: null });
+  });
+
+  it('сброс позиций уходит как пустой объект, а не null', () => {
+    expect(toRemotePatch({ positions: {} })).toEqual({ positions: {} });
+    expect(toRemotePatch({ positions: { a: { x: 1, y: 2 } } })).toEqual({ positions: { a: { x: 1, y: 2 } } });
+  });
+
+  it('пустые позиции из аккаунта очищают локальные, а отсутствующий ключ их оставляет', () => {
+    const mine = local({ positions: { a: { x: 1, y: 2 } } });
+    expect(mergePreferences(mine, { positions: {} }, false).positions).toEqual({});
+    expect(mergePreferences(mine, {}, false).positions).toEqual({ a: { x: 1, y: 2 } });
+  });
+});
+
+describe('несохранённые поля', () => {
+  it('хранятся с владельцем и читаются только им', () => {
+    const raw = serializeUnsaved('a', new Set(['theme', 'positions'] as const));
+    const u = parseUnsaved(raw);
+    expect([...unsavedFor(u, 'a')].sort()).toEqual(['positions', 'theme']);
+    expect(unsavedFor(u, 'b').size).toBe(0);
+    expect(unsavedFor(null, 'a').size).toBe(0);
+  });
+
+  it('пустое множество стирает запись, мусор игнорируется', () => {
+    expect(serializeUnsaved('a', new Set())).toBeNull();
+    expect(parseUnsaved(null)).toBeNull();
+    expect(parseUnsaved('{oops')).toBeNull();
+    expect(parseUnsaved('{"owner":1,"fields":["theme"]}')).toBeNull();
+    expect([...unsavedFor(parseUnsaved('{"owner":"a","fields":["theme","evil",5]}'), 'a')]).toEqual(['theme']);
+  });
+});
+
+describe('повтор сохранения', () => {
+  it('задержка растёт и ограничена', () => {
+    expect(retryDelay(0)).toBeLessThan(retryDelay(1));
+    expect(retryDelay(1)).toBeLessThan(retryDelay(2));
+    expect(retryDelay(50)).toBe(retryDelay(20));
+    expect(retryDelay(50)).toBeLessThanOrEqual(60000);
+  });
+
+  it('повторяем сеть и 5xx, на 4xx останавливаемся', () => {
+    expect(failureKind(0)).toBe('retry');
+    expect(failureKind(503)).toBe('retry');
+    expect(failureKind(429)).toBe('retry');
+    expect(failureKind(401)).toBe('keep');
+    expect(failureKind(422)).toBe('drop');
   });
 });
 

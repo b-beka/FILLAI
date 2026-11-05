@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, tokens, type RemotePrefs } from './api';
+import { api, ApiError, tokens, type RemotePrefs } from './api';
 import { useAuth } from './auth';
 import { POSITIONS_LIMIT } from './layout';
 
@@ -29,6 +29,7 @@ export const BLUR_MAX = 40;
 
 const PREFS_KEY = 'fill-prefs';
 const OWNER_KEY = 'fill-prefs-owner';
+const UNSAVED_KEY = 'fill-prefs-unsaved';
 const LEGACY_THEME_KEY = 'fill-theme';
 const SAVE_DELAY = 800;
 
@@ -77,13 +78,13 @@ export function mergePreferences(local: Partial<Prefs> | null, remote: RemotePre
   };
 }
 
-// Имена полей для PATCH; пустые позиции уходят как null (сброс)
+// Имена полей для PATCH; сброс позиций уходит как {}: ключ остаётся в аккаунте, и другой браузер тоже очистится
 export function toRemotePatch(p: PrefsUpdate): RemotePrefs {
   const out: RemotePrefs = {};
   if (p.theme !== undefined) out.theme = p.theme;
   if (p.glassBlur !== undefined) out.glass_blur = p.glassBlur;
   if (p.graphMode !== undefined) out.graph_mode = p.graphMode;
-  if (p.positions !== undefined) out.positions = Object.keys(p.positions).length ? p.positions : null;
+  if (p.positions !== undefined) out.positions = p.positions;
   return out;
 }
 
@@ -138,6 +139,46 @@ export function planLogin(
   return { next, send };
 }
 
+// Поля, которые не удалось сохранить в аккаунте, переживают перезагрузку: запись помечена владельцем
+const PREF_FIELDS: readonly (keyof Prefs)[] = ['theme', 'glassBlur', 'graphMode', 'positions'];
+
+export interface Unsaved {
+  owner: string;
+  fields: (keyof Prefs)[];
+}
+
+export function parseUnsaved(raw: string | null): Unsaved | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as { owner?: unknown; fields?: unknown };
+    if (typeof v?.owner !== 'string' || !Array.isArray(v.fields)) return null;
+    return { owner: v.owner, fields: v.fields.filter((f): f is keyof Prefs => PREF_FIELDS.includes(f as keyof Prefs)) };
+  } catch {
+    return null;
+  }
+}
+
+// Чужие несохранённые поля не читаем: они не должны уйти в другой аккаунт
+export function unsavedFor(u: Unsaved | null, userId: string): Set<keyof Prefs> {
+  return u && u.owner === userId ? new Set(u.fields) : new Set();
+}
+
+export function serializeUnsaved(owner: string, fields: ReadonlySet<keyof Prefs>): string | null {
+  return fields.size ? JSON.stringify({ owner, fields: [...fields] }) : null;
+}
+
+// Повтор после неудачи: сеть и 5xx пробуем снова с растущей паузой; 401 ждёт нового входа; остальные 4xx не повторяем
+export type FailureKind = 'retry' | 'keep' | 'drop';
+
+export function failureKind(status: number): FailureKind {
+  if (status === 0 || status >= 500 || status === 408 || status === 429) return 'retry';
+  return status === 401 || status === 403 ? 'keep' : 'drop';
+}
+
+export function retryDelay(attempt: number): number {
+  return Math.min(60000, 2000 * 2 ** Math.min(attempt, 20));
+}
+
 // Тело keepalive-запроса ограничено примерно 64 КБ; больше отправляем обычным fetch
 export function fitsKeepalive(body: string): boolean {
   return body.length * 3 < 60000;
@@ -186,6 +227,33 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userId = useRef<string | null>(null);
   const merged = useRef<string | null>(null);
+  const unsaved = useRef<{ owner: string | null; fields: Set<keyof Prefs> }>({ owner: null, fields: new Set() });
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const attempt = useRef(0);
+
+  // Список несохранённых полей в браузере: после перезагрузки их не затрёт аккаунт
+  const syncUnsaved = useCallback(() => {
+    const { owner, fields } = unsaved.current;
+    try {
+      const raw = owner ? serializeUnsaved(owner, fields) : null;
+      if (raw) localStorage.setItem(UNSAVED_KEY, raw);
+      else localStorage.removeItem(UNSAVED_KEY);
+    } catch {}
+  }, []);
+
+  const markUnsaved = useCallback(
+    (owner: string, keys: Iterable<keyof Prefs>) => {
+      if (unsaved.current.owner !== owner) unsaved.current = { owner, fields: new Set() };
+      for (const k of keys) unsaved.current.fields.add(k);
+      syncUnsaved();
+    },
+    [syncUnsaved],
+  );
+
+  const clearRetry = useCallback(() => {
+    if (retryTimer.current) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+  }, []);
 
   const commit = useCallback((next: Prefs) => {
     prefsRef.current = next;
@@ -206,19 +274,42 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     const owner = queue.owner;
     pending.current = EMPTY_QUEUE;
     const body = toRemotePatch(queue.patch);
+    // Поля, отправленные успешно и не изменённые за время запроса, перестают быть «несохранёнными»
+    const settle = () => {
+      if (!owner || unsaved.current.owner !== owner) return;
+      const cur = pending.current;
+      for (const k of Object.keys(queue.patch) as (keyof Prefs)[]) {
+        if (!(cur.owner === owner && k in cur.patch)) unsaved.current.fields.delete(k);
+      }
+      syncUnsaved();
+    };
     try {
       await api.updatePreferences(body, keepalive && fitsKeepalive(JSON.stringify(body)));
+      attempt.current = 0;
+      settle();
       if (owner === userId.current) setSaveError(null);
-    } catch {
-      // Локальное значение остаётся; изменение вернётся в очередь и уйдёт со следующим сохранением,
-      // но только если аккаунт не сменился
+    } catch (e) {
+      const kind = failureKind(e instanceof ApiError ? e.status : 0);
+      // Локальное значение остаётся; изменение вернётся в очередь, но только если аккаунт не сменился
       if (owner && owner === userId.current) {
         const cur = pending.current;
         pending.current = { owner, patch: { ...queue.patch, ...(cur.owner === owner ? cur.patch : {}) } };
+        if (kind === 'drop') {
+          // Сервер отверг данные: повторять бессмысленно
+          pending.current = cur.owner === owner ? cur : EMPTY_QUEUE;
+          settle();
+        } else if (kind === 'retry') {
+          clearRetry();
+          retryTimer.current = setTimeout(() => void flush(), retryDelay(attempt.current++));
+        }
+        setSaveError(
+          kind === 'retry'
+            ? 'Не удалось сохранить в аккаунте. Настройки сохранены в этом браузере, повторим автоматически.'
+            : 'Не удалось сохранить в аккаунте. Настройки сохранены в этом браузере.',
+        );
       }
-      if (owner === userId.current) setSaveError('Не удалось сохранить в аккаунте. Настройки сохранены в этом браузере, попробуем снова при следующем изменении.');
     }
-  }, []);
+  }, [syncUnsaved, clearRetry]);
 
   const schedule = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -229,12 +320,22 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     (partial: PrefsUpdate) => {
       commit(sanitize({ ...prefsRef.current, ...partial }));
       if (tracksDirty(!!tokens.get(), merged.current)) for (const k of Object.keys(partial)) dirty.current.add(k as keyof Prefs);
-      if (!userId.current) return;
+      if (!userId.current) {
+        // Токен есть, но аккаунт ещё не ответил (например, нет сети): запоминаем правку за прошлым владельцем браузера
+        if (tokens.get()) {
+          try {
+            const owner = localStorage.getItem(OWNER_KEY);
+            if (owner) markUnsaved(owner, Object.keys(partial) as (keyof Prefs)[]);
+          } catch {}
+        }
+        return;
+      }
+      markUnsaved(userId.current, Object.keys(partial) as (keyof Prefs)[]);
       // Частые изменения (ползунок, перетаскивание) склеиваются в один запрос
       pending.current = queueChange(pending.current, userId.current, partial);
       schedule();
     },
-    [commit, schedule],
+    [commit, schedule, markUnsaved],
   );
 
   // Вход: настройки аккаунта важнее; выход: чужие позиции убираем
@@ -245,6 +346,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       if (userId.current !== user.id) {
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
+        clearRetry();
+        attempt.current = 0;
         pending.current = EMPTY_QUEUE;
         setSaveError(null);
       }
@@ -257,6 +360,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         owner = localStorage.getItem(OWNER_KEY);
       } catch {}
       const changed = !!owner && owner !== user.id;
+      // Несохранённое с прошлого сеанса этого же человека считаем его правками при входе: аккаунт их не затрёт
+      let stored: Unsaved | null = null;
+      try {
+        stored = parseUnsaved(localStorage.getItem(UNSAVED_KEY));
+      } catch {}
+      const mine = unsavedFor(stored, user.id);
+      for (const k of mine) dirty.current.add(k);
+      unsaved.current = { owner: user.id, fields: mine };
       const remote = user.preferences ?? null;
       const { next, send: missing } = planLogin(prefsRef.current, remote, changed, dirty.current);
       commit(next);
@@ -277,6 +388,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       pending.current = EMPTY_QUEUE;
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+      clearRetry();
+      attempt.current = 0;
+      // Токен ещё есть (например, /me не ответил из-за сети): это не выход, позиции и владельца не трогаем
+      if (tokens.get()) return;
       let owner: string | null = null;
       try {
         owner = localStorage.getItem(OWNER_KEY);
@@ -284,19 +399,31 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       } catch {}
       if (owner && Object.keys(prefsRef.current.positions).length) commit({ ...prefsRef.current, positions: {} });
     }
-  }, [user, loading, commit, schedule]);
+  }, [user, loading, commit, schedule, clearRetry]);
 
-  // Уходим со страницы: не теряем несохранённое
+  // Уходим со страницы: не теряем несохранённое, даже если таймер уже сработал и запрос не прошёл
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === 'hidden' && timer.current) {
-        clearTimeout(timer.current);
-        void flush(true);
-      }
+      if (document.visibilityState !== 'hidden' || !canSend(pending.current, userId.current)) return;
+      if (timer.current) clearTimeout(timer.current);
+      clearRetry();
+      void flush(true);
+    };
+    // Сеть вернулась: пробуем сразу, не дожидаясь паузы
+    const onOnline = () => {
+      if (!canSend(pending.current, userId.current)) return;
+      clearRetry();
+      attempt.current = 0;
+      void flush();
     };
     document.addEventListener('visibilitychange', onHide);
-    return () => document.removeEventListener('visibilitychange', onHide);
-  }, [flush]);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('online', onOnline);
+      clearRetry();
+    };
+  }, [flush, clearRetry]);
 
   return <PreferencesContext.Provider value={{ prefs, update, saveError }}>{children}</PreferencesContext.Provider>;
 }
