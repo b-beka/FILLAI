@@ -131,3 +131,17 @@ def test_stale_session_object_is_refreshed(client, db, test_user, auth_headers):
     assert test_user.preferences == {"theme": "dark"}
     r = client.patch(URL, json={"graph_mode": "free"}, headers=auth_headers)
     assert r.json() == {"theme": "dark", "glass_blur": 7, "graph_mode": "free"}
+
+
+def test_browser_may_send_patch(client):
+    """Без PATCH в CORS браузер блокирует сохранение ещё на предварительном запросе"""
+    response = client.options(
+        "/api/auth/me/preferences",
+        headers={
+            "Origin": "http://localhost:3000",
+            "Access-Control-Request-Method": "PATCH",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        },
+    )
+    assert response.status_code == 200
+    assert "PATCH" in response.headers["access-control-allow-methods"]
