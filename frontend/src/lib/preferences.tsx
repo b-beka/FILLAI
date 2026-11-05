@@ -167,6 +167,13 @@ export function serializeUnsaved(owner: string, fields: ReadonlySet<keyof Prefs>
   return fields.size ? JSON.stringify({ owner, fields: [...fields] }) : null;
 }
 
+// Выход стирает запись о несохранённом: иначе при повторном входе очищенные выходом позиции ушли бы в аккаунт как сброс
+export function clearUnsaved(storage: Pick<Storage, 'removeItem'>) {
+  try {
+    storage.removeItem(UNSAVED_KEY);
+  } catch {}
+}
+
 // Повтор после неудачи: сеть и 5xx пробуем снова с растущей паузой; 401 ждёт нового входа; остальные 4xx не повторяем
 export type FailureKind = 'retry' | 'keep' | 'drop';
 
@@ -392,6 +399,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       attempt.current = 0;
       // Токен ещё есть (например, /me не ответил из-за сети): это не выход, позиции и владельца не трогаем
       if (tokens.get()) return;
+      unsaved.current = { owner: null, fields: new Set() };
+      clearUnsaved(localStorage);
       let owner: string | null = null;
       try {
         owner = localStorage.getItem(OWNER_KEY);
@@ -400,6 +409,16 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       if (owner && Object.keys(prefsRef.current.positions).length) commit({ ...prefsRef.current, positions: {} });
     }
   }, [user, loading, commit, schedule, clearRetry]);
+
+  // Размонтирование: таймеры сохранения не должны пережить провайдер
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      clearRetry();
+    },
+    [clearRetry],
+  );
 
   // Уходим со страницы: не теряем несохранённое, даже если таймер уже сработал и запрос не прошёл
   useEffect(() => {

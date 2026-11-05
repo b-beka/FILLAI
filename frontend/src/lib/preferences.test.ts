@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { POSITIONS_LIMIT } from './layout';
-import { canSend, failureKind, fitsKeepalive, parseUnsaved, retryDelay, serializeUnsaved, unsavedFor, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, sanitize, toRemotePatch, type Prefs } from './preferences';
+import { canSend, clearUnsaved, failureKind, fitsKeepalive, parseUnsaved, retryDelay, serializeUnsaved, unsavedFor, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, sanitize, toRemotePatch, type Prefs } from './preferences';
 
 const local = (p: Partial<Prefs> = {}): Prefs => ({ ...DEFAULT_PREFS, ...p });
 
@@ -82,6 +82,17 @@ describe('несохранённые поля', () => {
     expect(parseUnsaved('{oops')).toBeNull();
     expect(parseUnsaved('{"owner":1,"fields":["theme"]}')).toBeNull();
     expect([...unsavedFor(parseUnsaved('{"owner":"a","fields":["theme","evil",5]}'), 'a')]).toEqual(['theme']);
+  });
+});
+
+describe('выход и несохранённое', () => {
+  it('после выхода повторный вход не отправляет позиции', () => {
+    const store = new Map<string, string>([['fill-prefs-unsaved', serializeUnsaved('a', new Set(['positions'] as const))!]]);
+    clearUnsaved({ removeItem: (k) => void store.delete(k) });
+    const dirty = unsavedFor(parseUnsaved(store.get('fill-prefs-unsaved') ?? null), 'a');
+    const r = planLogin(local({ positions: {} }), { positions: { n: { x: 1, y: 1 } } }, false, dirty);
+    expect(r.send).not.toHaveProperty('positions');
+    expect(r.next.positions).toEqual({ n: { x: 1, y: 1 } });
   });
 });
 
