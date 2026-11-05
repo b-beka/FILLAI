@@ -87,6 +87,28 @@ export function toRemotePatch(p: PrefsUpdate): RemotePrefs {
   return out;
 }
 
+// Очередь сохранения помечена владельцем: отложенное изменение A никогда не уйдёт в аккаунт B
+export interface Queue {
+  owner: string | null;
+  patch: PrefsUpdate;
+}
+export const EMPTY_QUEUE: Queue = { owner: null, patch: {} };
+
+export function queueChange(q: Queue, userId: string, partial: PrefsUpdate): Queue {
+  return q.owner === userId ? { owner: userId, patch: { ...q.patch, ...partial } } : { owner: userId, patch: { ...partial } };
+}
+
+export function canSend(q: Queue, userId: string | null): boolean {
+  return !!userId && q.owner === userId && Object.keys(q.patch).length > 0;
+}
+
+// После слияния с аккаунтом поля, которые человек менял локально до ответа сервера, остаются его
+export function keepLocalChanges(merged: Prefs, local: Prefs, dirty: ReadonlySet<keyof Prefs>): Prefs {
+  const out = { ...merged };
+  for (const k of dirty) (out as Record<string, unknown>)[k] = local[k];
+  return out;
+}
+
 function readLocal(): Partial<Prefs> | null {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -125,7 +147,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
   const [saveError, setSaveError] = useState<string | null>(null);
   const prefsRef = useRef(prefs);
-  const pending = useRef<PrefsUpdate>({});
+  const pending = useRef<Queue>(EMPTY_QUEUE);
+  const dirty = useRef<Set<keyof Prefs>>(new Set());
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userId = useRef<string | null>(null);
   const merged = useRef<string | null>(null);
@@ -142,32 +165,38 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     commit(sanitize(readLocal()));
   }, [commit]);
 
-  const flush = useCallback(async () => {
+  const flush = useCallback(async (keepalive = false) => {
     timer.current = null;
-    const patch = pending.current;
-    if (!userId.current || Object.keys(patch).length === 0) return;
-    pending.current = {};
+    const queue = pending.current;
+    if (!canSend(queue, userId.current)) return;
+    const owner = queue.owner;
+    pending.current = EMPTY_QUEUE;
     try {
-      await api.updatePreferences(toRemotePatch(patch));
+      await api.updatePreferences(toRemotePatch(queue.patch), keepalive);
       setSaveError(null);
     } catch {
-      // Локальное значение остаётся; изменение вернётся в очередь и уйдёт со следующим сохранением
-      pending.current = { ...patch, ...pending.current };
+      // Локальное значение остаётся; изменение вернётся в очередь и уйдёт со следующим сохранением,
+      // но только если аккаунт не сменился
+      if (owner && owner === userId.current) {
+        const cur = pending.current;
+        pending.current = { owner, patch: { ...queue.patch, ...(cur.owner === owner ? cur.patch : {}) } };
+      }
       setSaveError('Не удалось сохранить в аккаунте. Настройки сохранены в этом браузере, попробуем снова при следующем изменении.');
     }
   }, []);
 
   const schedule = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(flush, SAVE_DELAY);
+    timer.current = setTimeout(() => void flush(), SAVE_DELAY);
   }, [flush]);
 
   const update = useCallback(
     (partial: PrefsUpdate) => {
       commit(sanitize({ ...prefsRef.current, ...partial }));
+      for (const k of Object.keys(partial)) dirty.current.add(k as keyof Prefs);
       if (!userId.current) return;
       // Частые изменения (ползунок, перетаскивание) склеиваются в один запрос
-      pending.current = { ...pending.current, ...partial };
+      pending.current = queueChange(pending.current, userId.current, partial);
       schedule();
     },
     [commit, schedule],
@@ -177,6 +206,12 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (loading) return;
     if (user) {
+      // Любая смена пользователя, в том числе напрямую A -> B, выбрасывает чужую очередь
+      if (userId.current !== user.id) {
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = null;
+        pending.current = EMPTY_QUEUE;
+      }
       userId.current = user.id;
       if (merged.current === user.id) return;
       merged.current = user.id;
@@ -186,26 +221,29 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       } catch {}
       const changed = !!owner && owner !== user.id;
       const remote = user.preferences ?? null;
-      const next = mergePreferences(prefsRef.current, remote, changed);
+      const next = keepLocalChanges(mergePreferences(prefsRef.current, remote, changed), prefsRef.current, dirty.current);
       commit(next);
       try {
         localStorage.setItem(OWNER_KEY, user.id);
       } catch {}
       // Чего нет в аккаунте, то отправляем из браузера (позиции — только свои)
       const missing: PrefsUpdate = {};
-      if (remote?.theme === undefined) missing.theme = next.theme;
-      if (remote?.glass_blur === undefined) missing.glassBlur = next.glassBlur;
-      if (remote?.graph_mode === undefined) missing.graphMode = next.graphMode;
-      if (remote?.positions === undefined && Object.keys(next.positions).length) missing.positions = next.positions;
+      const d = dirty.current;
+      if (d.has('theme') || remote?.theme === undefined) missing.theme = next.theme;
+      if (d.has('glassBlur') || remote?.glass_blur === undefined) missing.glassBlur = next.glassBlur;
+      if (d.has('graphMode') || remote?.graph_mode === undefined) missing.graphMode = next.graphMode;
+      if (d.has('positions') || (remote?.positions === undefined && Object.keys(next.positions).length)) missing.positions = next.positions;
+      dirty.current = new Set();
       if (Object.keys(missing).length) {
-        pending.current = { ...missing, ...pending.current };
+        pending.current = queueChange(pending.current, user.id, missing);
         schedule();
       }
     } else {
       userId.current = null;
       merged.current = null;
-      pending.current = {};
+      pending.current = EMPTY_QUEUE;
       if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
       let owner: string | null = null;
       try {
         owner = localStorage.getItem(OWNER_KEY);
@@ -220,7 +258,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     const onHide = () => {
       if (document.visibilityState === 'hidden' && timer.current) {
         clearTimeout(timer.current);
-        void flush();
+        void flush(true);
       }
     };
     document.addEventListener('visibilitychange', onHide);

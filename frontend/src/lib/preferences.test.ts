@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PREFS, mergePreferences, toRemotePatch, type Prefs } from './preferences';
+import { canSend, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, toRemotePatch, type Prefs } from './preferences';
 
 const local = (p: Partial<Prefs> = {}): Prefs => ({ ...DEFAULT_PREFS, ...p });
 
@@ -46,5 +46,32 @@ describe('toRemotePatch', () => {
   it('переводит имена и сбрасывает пустые позиции в null', () => {
     expect(toRemotePatch({ glassBlur: 8, graphMode: 'free' })).toEqual({ glass_blur: 8, graph_mode: 'free' });
     expect(toRemotePatch({ positions: {} })).toEqual({ positions: null });
+  });
+});
+
+describe('очередь сохранения', () => {
+  it('патч A не уходит в аккаунт B', () => {
+    const q = queueChange(EMPTY_QUEUE, 'a', { theme: 'dark' });
+    expect(canSend(q, 'a')).toBe(true);
+    expect(canSend(q, 'b')).toBe(false);
+    expect(canSend(q, null)).toBe(false);
+  });
+
+  it('смена владельца начинает очередь заново', () => {
+    const q = queueChange(queueChange(EMPTY_QUEUE, 'a', { theme: 'dark' }), 'b', { glassBlur: 5 });
+    expect(q).toEqual({ owner: 'b', patch: { glassBlur: 5 } });
+  });
+
+  it('изменения одного владельца склеиваются', () => {
+    const q = queueChange(queueChange(EMPTY_QUEUE, 'a', { theme: 'dark' }), 'a', { glassBlur: 5 });
+    expect(q.patch).toEqual({ theme: 'dark', glassBlur: 5 });
+  });
+});
+
+describe('keepLocalChanges', () => {
+  it('локальные правки до ответа сервера важнее удалённых', () => {
+    const merged = local({ theme: 'light', glassBlur: 30 });
+    const mine = local({ theme: 'glass', glassBlur: 30 });
+    expect(keepLocalChanges(merged, mine, new Set(['theme'] as const))).toMatchObject({ theme: 'glass', glassBlur: 30 });
   });
 });

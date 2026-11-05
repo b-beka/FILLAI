@@ -145,6 +145,11 @@ body {
 :root[data-theme='glass'] .search-field {
   background-color: rgb(255 255 255 / 0.8);
 }
+/* Фокус строки на светлом поле: яркая обводка, видимая и на тёмном холсте */
+:root[data-theme='glass'] .search-field:focus-within {
+  outline: 2px solid #9db4ff;
+  outline-offset: 3px;
+}
 /* Без backdrop-filter просвечивающий фон портит чтение: делаем его непрозрачным */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root[data-theme='glass'] .panel {
