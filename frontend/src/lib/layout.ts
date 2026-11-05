@@ -1,3 +1,4 @@
+import type { Skill, Skills } from './api';
 import type { Point } from './physics';
 import type { GraphMode, Positions } from './preferences';
 import type { SphereGroup, SubtopicGroup } from './tree';
@@ -171,6 +172,7 @@ export interface Area {
   right: number;
   bottom: number;
 }
+export type View = { k: number; x: number; y: number };
 const FIT_MARGIN = { x: 70, top: 50, bottom: 80 };
 const FIT_MIN_K = 0.2;
 
@@ -189,4 +191,173 @@ export function fitView(points: Point[], area: Area, margin = FIT_MARGIN, minK =
     x: (area.left + area.right) / 2 - ((l + r) / 2) * k,
     y: (area.top + area.bottom) / 2 - ((t + b) / 2) * k,
   };
+}
+
+// Кольца уровней. Одно правило на двух масштабах: вокруг пользователя сферы, вокруг сферы подтемы.
+// outer — радиус дальнего кольца, кольца на равном шаге; 0–24 дальнее, 75–100 ближнее
+const RINGS = 4;
+export const LEVEL_OUTER = { user: 480, sphere: 400 } as const; // шаг не меньше центрального узла с подписью
+export const LEVEL_LABEL = 190; // предел ширины подписи на кольце: длинное имя сферы с процентом
+export const MIN_RING_CHORD = LEVEL_LABEL; // соседи на кольце стоят не ближе ширины подписи
+const CAMERA_MAX_K = 2.5;
+const CAMERA_MARGIN = 20;
+const TAU = 2 * Math.PI;
+
+// Номер кольца от дальнего: 0..3
+const ringIndex = (percent: number) => Math.max(0, Math.min(RINGS - 1, Math.floor(percent / 25)));
+const ringStep = (outer: number) => outer / RINGS;
+
+export const ringRadius = (percent: number, outer: number) => ringStep(outer) * (RINGS - ringIndex(percent));
+
+// Радиусы цветных дисков от дальнего: край идёт между окружностями, узел стоит посередине своей полосы
+export const ringBands = (outer: number) => Array.from({ length: RINGS }, (_, i) => ringStep(outer) * (RINGS - i + 0.5));
+
+// Наименьший радиус дальнего кольца, при котором на самом тесном кольце соседи не наложатся
+export function ringOuter(percents: number[], min: number) {
+  const counts = new Array<number>(RINGS).fill(0);
+  percents.forEach((p) => counts[ringIndex(p)]++);
+  const needed = counts.map((n, i) => (n < 2 ? 0 : (MIN_RING_CHORD / (2 * Math.sin(Math.PI / n))) * (RINGS / (RINGS - i))));
+  return Math.max(min, ...needed);
+}
+
+// Раздвигает углы по кругу не меньше чем на gap, сдвигая только тех, кому тесно. Порядок по кругу сохраняется
+function spreadAngles(angles: number[], gap: number) {
+  const n = angles.length;
+  if (n < 2) return angles;
+  const order = angles.map((_, i) => i).sort((a, b) => angles[a] - angles[b] || a - b);
+  const a = order.map((i) => angles[i]);
+  const even = () => {
+    const shift = a.reduce((sum, angle, i) => sum + angle - (i * TAU) / n, 0) / n;
+    return a.map((_, i) => shift + (i * TAU) / n);
+  };
+  const gapAt = (i: number) => (i === n - 1 ? a[0] + TAU - a[i] : a[i + 1] - a[i]);
+  let settled: number[] | null = gap * n >= TAU ? even() : null;
+  for (let sweep = 0; sweep < 500 && !settled; sweep++) {
+    let moved = false;
+    for (let i = 0; i < n; i++) {
+      const short = gap - gapAt(i);
+      if (short <= 1e-6) continue;
+      a[i] -= short / 2;
+      a[(i + 1) % n] += short / 2;
+      moved = true;
+    }
+    if (!moved) settled = a;
+  }
+  // Не сошлось за отведённые проходы: кольцо почти полное, ровный круг надёжнее
+  const result = settled ?? even();
+  const out = new Array<number>(n);
+  order.forEach((index, i) => (out[index] = result[i]));
+  return out;
+}
+
+export interface RingItem {
+  id: string;
+  percent: number;
+  angle?: number; // луч элемента; без него элемент встаёт равномерно от base
+}
+
+// Точки на кольцах: каждый на кольце своего процента и по возможности на своём луче
+export function ringPoints(items: RingItem[], center: Point, base: number, outer: number) {
+  const points = new Map<string, Point>();
+  const wanted = items.map((item, i) => item.angle ?? base + (i * TAU) / items.length);
+  for (let ring = 0; ring < RINGS; ring++) {
+    const onRing = items.flatMap((item, i) => (ringIndex(item.percent) === ring ? [i] : []));
+    if (!onRing.length) continue;
+    const r = ringRadius(items[onRing[0]].percent, outer);
+    const angles = spreadAngles(onRing.map((i) => wanted[i]), 2 * Math.asin(Math.min(1, MIN_RING_CHORD / (2 * r))));
+    onRing.forEach((i, j) => points.set(items[i].id, { x: center.x + Math.cos(angles[j]) * r, y: center.y + Math.sin(angles[j]) * r }));
+  }
+  return points;
+}
+
+// Камера уровней: центр посреди области, кольца целиком в ней. Может приблизить сильнее, чем вписывание графа
+export function cameraFor(center: Point, area: Area, outer: number = LEVEL_OUTER.sphere): View {
+  const extent = ringBands(outer)[0] + CAMERA_MARGIN;
+  const k = Math.min(CAMERA_MAX_K, (area.right - area.left) / (2 * extent), (area.bottom - area.top) / (2 * extent));
+  return { k, x: (area.left + area.right) / 2 - center.x * k, y: (area.top + area.bottom) / 2 - center.y * k };
+}
+
+export type LevelView = 'levels' | { sphere: string };
+
+export interface LevelEntry extends Point {
+  id: string;
+  label: string;
+  icon: string;
+  percent: number;
+  level: string | null; // null: сервер об этом узле не знает или у центра нет своего названия
+  sphere?: string; // ключ сферы на кольце
+  subtopic?: string; // ключ подтемы на кольце
+}
+
+export interface LevelScene {
+  center: string; // id узла в центре, он же первый в entries
+  outer: number;
+  percent: number;
+  level: string | null;
+  label: string | null; // название сферы в центре; у пользователя null, имя знает page.tsx
+  entries: LevelEntry[];
+}
+
+const rayFrom = (center: Point, p: Point | undefined) =>
+  p && (p.x !== center.x || p.y !== center.y) ? Math.atan2(p.y - center.y, p.x - center.x) : undefined;
+
+// Что показать на кольцах. Узлы те же, что в графе: подтема с узлом — это st-, подтема без узла — её первый курс,
+// поэтому переход только меняет дома, и всё плывёт. homes — обычные дома графа, позиции здесь только читаются.
+// Сфера или подтема курса, которого нет на графе (запись на чужой курс), получает узел с id того же вида
+export function levelScene(tree: SphereGroup[], skills: Skills, view: LevelView, homes: Map<string, Point>): LevelScene | null {
+  const me = homes.get('me') ?? { x: 0, y: 0 };
+  const known = new Map<string, Skill>(skills.skills.map((s) => [s.id, s]));
+  const onGraph = new Set(tree.map((sp) => sp.key));
+  const spheres = [
+    ...tree.map((sp) => ({ key: sp.key, label: sp.label, icon: sp.icon })),
+    ...skills.skills.filter((s) => !onGraph.has(s.id)).map((s) => ({ key: s.id, label: s.sphere, icon: s.icon ?? 'book' })),
+  ];
+  const sphereItems = spheres.map((sp) => ({ id: `sp-${sp.key}`, percent: known.get(sp.key)?.percent ?? 0, angle: rayFrom(me, homes.get(`sp-${sp.key}`)) }));
+  const userOuter = ringOuter(sphereItems.map((it) => it.percent), LEVEL_OUTER.user);
+  const userPoints = ringPoints(sphereItems, me, -Math.PI / 2, userOuter);
+
+  if (view === 'levels') {
+    const entries = spheres.map((sp, i): LevelEntry => ({
+      id: sphereItems[i].id,
+      ...userPoints.get(sphereItems[i].id)!,
+      label: sp.label,
+      icon: sp.icon,
+      percent: sphereItems[i].percent,
+      level: known.get(sp.key)?.level ?? null,
+      sphere: sp.key,
+    }));
+    const percent = skills.overall_percent;
+    return { center: 'me', outer: userOuter, percent, level: null, label: null, entries: [{ id: 'me', ...me, label: '', icon: '', percent, level: null }, ...entries] };
+  }
+
+  const sphere = spheres.find((sp) => sp.key === view.sphere);
+  if (!sphere) return null;
+  const id = `sp-${sphere.key}`;
+  const at = homes.get(id) ?? userPoints.get(id)!;
+  const skill = known.get(sphere.key);
+  const group = tree.find((sp) => sp.key === sphere.key);
+  const subs = group?.subtopics ?? [];
+  const listed = new Set(subs.map((st) => st.key));
+  const data = new Map((skill?.subtopics ?? []).map((st) => [st.id, st]));
+  const items = [
+    ...subs.map((st) => ({ id: group && isNested(group, st) ? `st-${st.key}` : `c-${st.courses[0].id}`, key: st.key, label: st.label, icon: st.icon })),
+    ...(skill?.subtopics ?? []).filter((st) => !listed.has(st.id)).map((st) => ({ id: `st-${st.id}`, key: st.id, label: st.label, icon: st.icon ?? 'book' })),
+  ];
+  const percents = items.map((st) => data.get(st.key)?.percent ?? 0);
+  const outer = ringOuter(percents, LEVEL_OUTER.sphere);
+  // Подтемы расходятся равномерно: в графе они сбиты в веер и по своим лучам легли бы в одну сторону.
+  // Отсчёт от луча сферы, чтобы первая подтема ушла наружу
+  const points = ringPoints(items.map((st, i) => ({ id: st.id, percent: percents[i] })), at, rayFrom(me, at) ?? -Math.PI / 2, outer);
+  const entries = items.map((st, i): LevelEntry => ({
+    id: st.id,
+    ...points.get(st.id)!,
+    label: st.label,
+    icon: st.icon,
+    percent: percents[i],
+    level: data.get(st.key)?.level ?? null,
+    subtopic: st.key,
+  }));
+  const percent = skill?.percent ?? 0;
+  const level = skill?.level ?? null;
+  return { center: id, outer, percent, level, label: sphere.label, entries: [{ id, ...at, label: sphere.label, icon: sphere.icon, percent, level }, ...entries] };
 }

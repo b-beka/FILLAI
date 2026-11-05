@@ -70,14 +70,22 @@ export interface Progress {
   total_lessons: number;
 }
 
-export interface Skill {
-  sphere: string;
+export interface SkillSubtopic {
+  id: string;
+  label: string;
   icon: string | null;
-  courses: number;
-  completed_lessons: number;
-  total_lessons: number;
   percent: number;
   level: string;
+}
+
+// id сферы и подтемы совпадают с ключами дерева графа (tree.ts)
+export interface Skill {
+  id: string;
+  sphere: string;
+  icon: string | null;
+  percent: number;
+  level: string;
+  subtopics: SkillSubtopic[];
 }
 
 export interface Skills {

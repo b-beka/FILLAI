@@ -21,6 +21,11 @@
   --ring-1: #2f2f2f;
   --ring-2: #474747;
   --ring-3: #bdbdbd;
+  /* Кольца уровней от дальнего к ближнему. Диски лежат стопкой, поэтому к центру светлеет */
+  --level-1: rgba(0, 0, 0, 0.24);
+  --level-2: rgba(255, 255, 255, 0.06);
+  --level-3: rgba(255, 255, 255, 0.08);
+  --level-4: rgba(255, 255, 255, 0.1);
   color-scheme: dark;
 }
 
@@ -41,6 +46,10 @@
   --ring-1: #161616;
   --ring-2: #222222;
   --ring-3: #3a3a3a;
+  --level-1: rgba(255, 255, 255, 0.05);
+  --level-2: rgba(255, 255, 255, 0.05);
+  --level-3: rgba(255, 255, 255, 0.06);
+  --level-4: rgba(255, 255, 255, 0.08);
   color-scheme: dark;
 }
 
@@ -61,6 +70,10 @@
   --ring-1: #cfcfcf;
   --ring-2: #dcdcdc;
   --ring-3: #f4f4f4;
+  --level-1: rgba(0, 0, 0, 0.16);
+  --level-2: rgba(255, 255, 255, 0.2);
+  --level-3: rgba(255, 255, 255, 0.3);
+  --level-4: rgba(255, 255, 255, 0.4);
   color-scheme: light;
 }
 
@@ -81,6 +94,10 @@
   --ring-1: #1c2748;
   --ring-2: #2b2a63;
   --ring-3: #5a6cae;
+  --level-1: rgba(8, 12, 32, 0.3);
+  --level-2: rgba(160, 180, 255, 0.08);
+  --level-3: rgba(160, 180, 255, 0.1);
+  --level-4: rgba(190, 205, 255, 0.14);
   color-scheme: dark;
 }
 
@@ -332,6 +349,9 @@ body {
   .training-link {
     display: none;
   }
+  .level-bar {
+    --u: 0.9px;
+  }
   .stage {
     top: calc(30% - 558.5 * var(--u)) !important;
   }
@@ -343,11 +363,12 @@ body {
   }
 }
 
-/* Полоска навыка вырастает из нуля */
-.skill-bar {
-  transform-origin: left center;
-  transition: transform 0.7s ease-out;
-  will-change: transform;
+/* Кольца уровней появляются и гаснут, а между масштабами переезжают. Только opacity и transform */
+.level-rings {
+  transition: opacity 0.4s ease-out;
+}
+.level-rings-move {
+  transition: opacity 0.4s ease-out, transform 0.6s ease-in-out;
 }
 
 /* Панель выше узлов графа (у них transform) и ниже стрелки отправки (19/20), на любой ширине */
@@ -356,8 +377,10 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .skill-bar {
-    transition: none;
+  .level-rings,
+  .level-rings-move,
+  .graph-fade {
+    transition: none !important;
   }
   .node-in,
   .node-pop,

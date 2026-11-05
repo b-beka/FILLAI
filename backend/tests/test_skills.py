@@ -1,4 +1,4 @@
-"""Тесты GET /api/progress/skills: уровень навыков по сферам"""
+"""Тесты GET /api/progress/skills: дерево уровней, подтема -> сфера -> пользователь"""
 import uuid
 from datetime import datetime
 
@@ -49,22 +49,66 @@ def test_no_courses_is_empty(client, auth_headers):
     assert body == {"overall_percent": 0, "skills": []}
 
 
-def test_subtopics_of_one_sphere_are_summed(client, auth_headers, db, test_user):
+def test_tree_of_spheres_and_subtopics(client, auth_headers, db, test_user):
     sphere = make_category(db, "Программирование", icon="code")
-    py = make_category(db, "Python", parent=sphere)
+    py = make_category(db, "Python", parent=sphere, icon="snake")
     js = make_category(db, "JavaScript", parent=sphere)
     make_course(db, test_user, py, lessons=4, done=4)
     make_course(db, test_user, js, lessons=4, done=0)
     body = client.get("/api/progress/skills", headers=auth_headers).json()
     assert len(body["skills"]) == 1
     skill = body["skills"][0]
+    assert skill["id"] == str(sphere.id)
     assert skill["sphere"] == "Программирование"
     assert skill["icon"] == "code"
-    assert skill["courses"] == 2
-    assert skill["completed_lessons"] == 4
-    assert skill["total_lessons"] == 8
+    assert skill["subtopics"] == [
+        {"id": str(py.id), "label": "Python", "icon": "snake", "percent": 100, "level": "Сильный"},
+        {"id": str(js.id), "label": "JavaScript", "icon": None, "percent": 0, "level": "Новичок"},
+    ]
+
+
+def test_subtopic_is_share_of_lessons_of_its_courses(client, auth_headers, db, test_user):
+    sphere = make_category(db, "Сфера")
+    sub = make_category(db, "Подтема", parent=sphere)
+    make_course(db, test_user, sub, lessons=10, done=10)
+    make_course(db, test_user, sub, lessons=30, done=0)
+    skill = client.get("/api/progress/skills", headers=auth_headers).json()["skills"][0]
+    assert skill["subtopics"][0]["percent"] == 25
+
+
+def test_sphere_is_mean_of_subtopics_not_of_lessons(client, auth_headers, db, test_user):
+    sphere = make_category(db, "Сфера")
+    make_course(db, test_user, make_category(db, "Большая", parent=sphere), lessons=30, done=0)
+    make_course(db, test_user, make_category(db, "Малая", parent=sphere), lessons=10, done=10)
+    skill = client.get("/api/progress/skills", headers=auth_headers).json()["skills"][0]
     assert skill["percent"] == 50
-    assert body["overall_percent"] == 50
+
+
+def test_overall_is_mean_of_spheres_not_of_lessons(client, auth_headers, db, test_user):
+    make_course(db, test_user, make_category(db, "А"), lessons=30, done=0)
+    make_course(db, test_user, make_category(db, "Б"), lessons=10, done=10)
+    assert client.get("/api/progress/skills", headers=auth_headers).json()["overall_percent"] == 50
+
+
+def test_means_round_down(client, auth_headers, db, test_user):
+    sphere = make_category(db, "Сфера")
+    make_course(db, test_user, make_category(db, "А", parent=sphere), lessons=100, done=33)
+    make_course(db, test_user, make_category(db, "Б", parent=sphere), lessons=100, done=34)
+    make_course(db, test_user, make_category(db, "Другая"), lessons=100, done=34)
+    body = client.get("/api/progress/skills", headers=auth_headers).json()
+    assert next(s for s in body["skills"] if s["sphere"] == "Сфера")["percent"] == 33
+    assert body["overall_percent"] == 33
+
+
+def test_course_on_sphere_is_a_subtopic_with_the_sphere_id(client, auth_headers, db, test_user):
+    """Как в дереве графа: курс прямо на сфере лежит в подтеме с ключом сферы"""
+    sphere = make_category(db, "Языки", icon="languages")
+    make_course(db, test_user, sphere, lessons=2, done=1)
+    make_course(db, test_user, make_category(db, "Английский", parent=sphere), lessons=2, done=2)
+    skill = client.get("/api/progress/skills", headers=auth_headers).json()["skills"][0]
+    direct = next(s for s in skill["subtopics"] if s["id"] == str(sphere.id))
+    assert direct == {"id": str(sphere.id), "label": "Языки", "icon": "languages", "percent": 50, "level": "Уверенный"}
+    assert skill["percent"] == 75
 
 
 def test_root_category_is_its_own_sphere(client, auth_headers, db, test_user):
@@ -76,13 +120,14 @@ def test_root_category_is_its_own_sphere(client, auth_headers, db, test_user):
 
 @pytest.mark.parametrize("done,level", [
     (0, "Новичок"), (24, "Новичок"), (25, "Базовый"), (49, "Базовый"),
-    (50, "Уверенный"), (79, "Уверенный"), (80, "Сильный"), (100, "Сильный"),
+    (50, "Уверенный"), (74, "Уверенный"), (75, "Сильный"), (100, "Сильный"),
 ])
 def test_level_boundaries(client, auth_headers, db, test_user, done, level):
     make_course(db, test_user, make_category(db, "Сфера"), lessons=100, done=done)
     skill = client.get("/api/progress/skills", headers=auth_headers).json()["skills"][0]
     assert skill["percent"] == done
     assert skill["level"] == level
+    assert skill["subtopics"][0]["level"] == level
 
 
 def test_percent_rounds_down(client, auth_headers, db, test_user):
@@ -103,15 +148,27 @@ def test_course_without_lessons_gives_zero(client, auth_headers, db, test_user):
     make_course(db, test_user, make_category(db, "Сфера"), lessons=0)
     body = client.get("/api/progress/skills", headers=auth_headers).json()
     assert body["skills"][0]["percent"] == 0
-    assert body["skills"][0]["courses"] == 1
+    assert body["skills"][0]["subtopics"][0]["percent"] == 0
     assert body["overall_percent"] == 0
 
 
 def test_course_without_category_goes_to_general(client, auth_headers, db, test_user):
     make_course(db, test_user, None, lessons=2, done=1)
     skill = client.get("/api/progress/skills", headers=auth_headers).json()["skills"][0]
+    assert skill["id"] == "general"
     assert skill["sphere"] == "Общее"
     assert skill["icon"] is None
+    assert [s["id"] for s in skill["subtopics"]] == ["general"]
+
+
+def test_course_without_category_joins_real_general_sphere(client, auth_headers, db, test_user):
+    """Как в дереве графа: настоящая сфера «Общее» принимает курсы без категории"""
+    real = make_category(db, "Общее")
+    make_course(db, test_user, None, lessons=2, done=2)
+    make_course(db, test_user, real, lessons=2, done=0)
+    skills = client.get("/api/progress/skills", headers=auth_headers).json()["skills"]
+    assert [s["id"] for s in skills] == [str(real.id)]
+    assert skills[0]["subtopics"][0]["percent"] == 50
 
 
 def test_sorted_by_percent_then_name(client, auth_headers, db, test_user):
@@ -130,6 +187,6 @@ def test_duplicate_progress_rows_do_not_exceed_100(client, auth_headers, db, tes
         db.add(StudentProgress(enrollment_id=enrollment.id, lesson_id=p.lesson_id, completed_at=datetime.utcnow()))
     db.commit()
     body = client.get("/api/progress/skills", headers=auth_headers).json()
-    assert body["skills"][0]["completed_lessons"] == 2
     assert body["skills"][0]["percent"] == 100
+    assert body["skills"][0]["subtopics"][0]["percent"] == 100
     assert body["overall_percent"] == 100

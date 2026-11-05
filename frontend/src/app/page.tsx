@@ -6,21 +6,24 @@ import { LivingGraph, ProgressRings, Stage, type GraphNode, type Point } from '@
 import { Icon, UserSolid } from '@/components/Icons';
 import ArrowFlight from '@/components/ArrowFlight';
 import SearchBar from '@/components/SearchBar';
-import SkillPanel from '@/components/SkillPanel';
 import TrainingPanel from '@/components/TrainingPanel';
-import { api, type Level, type Skill, type Skills } from '@/lib/api';
+import { api, type Level, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
 import { TopicIcon } from '@/lib/topicIcons';
-import { homePoints, isNested, NODE_LOOK, radialLayout, rememberPosition } from '@/lib/layout';
+import { homePoints, isNested, LEVEL_LABEL, levelScene, NODE_LOOK, radialLayout, rememberPosition, type LevelEntry } from '@/lib/layout';
 import { usePreferences } from '@/lib/preferences';
-import { buildTree } from '@/lib/tree';
+import { buildTree, type SphereGroup } from '@/lib/tree';
 import { u } from '@/lib/units';
 
 const MAX_COURSES = 24;
 const ARROW_RETURN = 200; // мс после посадки
-const NO_SKILLS: Skill[] = []; // стабильная ссылка: новый [] каждый кадр сбрасывал бы состояние панели
+const HIGHLIGHT_MS = 3000; // столько подсвечена подтема после выхода из сферы
+const EMPTY_LEVELS = 'Создайте первый курс, и здесь появятся уровни';
+
+// Режим графа. Сфера помнит, откуда открыта: «Назад» ведёт туда же
+type Levels = 'graph' | 'levels' | { sphere: string; from: 'graph' | 'levels' };
 
 // Иконка узла дерева; размер глифа — доля от размера узла
 function topicIcon(name: string, size: number) {
@@ -39,9 +42,11 @@ function Home() {
   const [topic, setTopic] = useState('');
   const [showProgress, setShowProgress] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
-  const [showSkills, setShowSkills] = useState(false);
+  const [levels, setLevels] = useState<Levels>('graph');
   const [skills, setSkills] = useState<Skills | null>(null);
-  const [skillsError, setSkillsError] = useState<string | null>(null);
+  const [skillsFailed, setSkillsFailed] = useState(false);
+  const [skillsTry, setSkillsTry] = useState(0);
+  const [highlight, setHighlight] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [aiReady, setAiReady] = useState(true);
   // Прямоугольник стрелки, пока она летит в граф; узел pending скрыт до касания
@@ -62,6 +67,9 @@ function Home() {
   const hasPending = !!pending;
   const layout = useMemo(() => radialLayout(tree, hasPending ? ['pending'] : []), [tree, hasPending]);
   const homes = useMemo(() => homePoints(layout.positions, prefs.positions, prefs.graphMode), [layout, prefs.positions, prefs.graphMode]);
+  const levelsOpen = levels !== 'graph';
+  // До ответа сервера граф стоит как был: кольца с ложными нулями хуже короткого ожидания
+  const scene = useMemo(() => (levels !== 'graph' && skills ? levelScene(tree, skills, levels, homes) : null), [levels, skills, tree, homes]);
 
   // Тема, введённая до входа в аккаунт (см. /login?topic=)
   useEffect(() => {
@@ -83,36 +91,73 @@ function Home() {
       .catch(() => setProgress(0));
   }, [showProgress, selected]);
 
-  // Выбор курса закрывает панель навыков
+  // Выбор курса возвращает обычный граф
   useEffect(() => {
-    if (selectedId) setShowSkills(false);
+    if (selectedId) setLevels('graph');
   }, [selectedId]);
 
-  // Данные грузим при каждом открытии панели: уроки могли быть пройдены с прошлого раза
+  // Данные грузим при каждом входе: уроки могли быть пройдены с прошлого раза. Между кольцами пользователя и сферы не перезапрашиваем
   useEffect(() => {
-    if (!showSkills) return;
+    if (!levelsOpen) return;
     let alive = true;
-    setSkills(null);
-    setSkillsError(null);
     api
       .skills()
       .then((s) => alive && setSkills(s))
-      .catch((e) => alive && setSkillsError(e instanceof Error ? e.message : 'Не удалось загрузить навыки'));
+      .catch(() => alive && setSkillsFailed(true));
     return () => {
       alive = false;
+      setSkills(null);
+      setSkillsFailed(false);
     };
-  }, [showSkills]);
+  }, [levelsOpen, skillsTry]);
+
+  // Сфера исчезла, пока на неё смотрели: её кольцам больше не на чем стоять
+  useEffect(() => {
+    if (skills && levelsOpen && !scene) setLevels('graph');
+  }, [skills, levelsOpen, scene]);
+
+  const backFromLevels = () => setLevels((v) => (typeof v === 'object' ? v.from : 'graph'));
+
+  useEffect(() => {
+    if (!levelsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') backFromLevels();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [levelsOpen]);
+
+  useEffect(() => {
+    if (!highlight) return;
+    const t = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
+    return () => clearTimeout(t);
+  }, [highlight]);
 
   const select = (id: string | null) => router.replace(id ? `/?course=${id}` : '/', { scroll: false });
 
-  // Клик по центру: открыть или закрыть навыки и снять выбор курса (перетаскивание клик не вызывает)
-  const toggleSkills = () => {
+  // Вход в уровни снимает выбор курса (перетаскивание клик не вызывает)
+  const enterLevels = (next: (v: Levels) => Levels) => {
     if (!user) {
       router.push('/login');
       return;
     }
-    setShowSkills((v) => !v);
+    setLevels(next);
+    setHighlight(null);
     if (selectedId) select(null);
+  };
+  const toggleLevels = () => enterLevels((v) => (v === 'levels' ? 'graph' : 'levels'));
+  const openSphere = (key: string) => enterLevels((v) => ({ sphere: key, from: v === 'levels' ? 'levels' : 'graph' }));
+
+  // Подтема с одним курсом открывает курс. С несколькими выходим в граф и подсвечиваем её: курсы видны только там
+  const openSubtopic = (sphere: SphereGroup, subtopicKey: string) => {
+    const subtopic = sphere.subtopics.find((st) => st.key === subtopicKey);
+    if (!subtopic) return;
+    if (subtopic.courses.length === 1) {
+      select(subtopic.courses[0].id);
+      return;
+    }
+    setLevels('graph');
+    setHighlight(isNested(sphere, subtopic) ? `st-${subtopic.key}` : `sp-${sphere.key}`);
   };
 
   // Страховка: полёт не может зависнуть и держать узел скрытым дольше 2000 мс
@@ -145,6 +190,7 @@ function Home() {
     }
     if (submitting.current) return; // двойной клик — один полёт и один запрос
     submitting.current = true;
+    setLevels('graph'); // стрелке нужен обычный граф: узел pending на кольцах не показан
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     // Ставим полёт в том же такте, что и generate (он выставляет pending): узел не мигнёт
     if (from && !still) setFlight(from);
@@ -161,7 +207,7 @@ function Home() {
   // x, y — домашние точки: сохранённая позиция или расчётная из radialLayout
   const home = (id: string) => homes.get(id) ?? { x: 0, y: 0 };
   const nodes: GraphNode[] = [
-    { id: 'me', ...home('me'), size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true, active: showSkills, onClick: toggleSkills },
+    { id: 'me', ...home('me'), size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true, onClick: toggleLevels },
   ];
   const edges: [string, string][] = [];
 
@@ -175,7 +221,7 @@ function Home() {
   tree.forEach((sp, si) => {
     const spId = `sp-${sp.key}`;
     const { size, label: labelWidth } = NODE_LOOK.sphere;
-    nodes.push({ id: spId, ...home(spId), size, content: topicIcon(sp.icon, size), label: sp.label, labelWidth, showLabel: true, delay: 40 * si });
+    nodes.push({ id: spId, ...home(spId), size, content: topicIcon(sp.icon, size), label: sp.label, labelWidth, showLabel: true, delay: 40 * si, active: highlight === spId, onClick: () => openSphere(sp.key) });
     edges.push(['me', spId]);
 
     sp.subtopics.forEach((st, ti) => {
@@ -183,7 +229,7 @@ function Home() {
       const stId = `st-${st.key}`;
       if (nested) {
         const { size, label: labelWidth } = NODE_LOOK.subtopic;
-        nodes.push({ id: stId, ...home(stId), size, content: topicIcon(st.icon, size), label: st.label, labelWidth, showLabel: true, delay: 40 * si + 30 * ti });
+        nodes.push({ id: stId, ...home(stId), size, content: topicIcon(st.icon, size), label: st.label, labelWidth, showLabel: true, delay: 40 * si + 30 * ti, active: highlight === stId });
         edges.push([spId, stId]);
       }
       const parentId = nested ? stId : spId;
@@ -225,6 +271,54 @@ function Home() {
     edges.push(['me', 'pending']);
   }
 
+  // На кольцах те же узлы с другими домами и подписями: тела остаются, и переход только меняет цель.
+  // Сохранённые позиции здесь не трогаем: перетаскивания в этих режимах нет
+  const hintOf = (e: LevelEntry) => `${e.label}: ${e.percent}%${e.level ? `, ${e.level}` : ''}`;
+  const onRing = (e: LevelEntry, sphere: SphereGroup | undefined): Partial<GraphNode> => ({
+    x: e.x,
+    y: e.y,
+    label: e.label,
+    note: `${e.percent}%`,
+    hint: hintOf(e),
+    labelWidth: LEVEL_LABEL,
+    showLabel: true,
+    active: false,
+    onClick: e.sphere ? () => openSphere(e.sphere!) : sphere?.subtopics.some((st) => st.key === e.subtopic) ? () => openSubtopic(sphere, e.subtopic!) : undefined,
+  });
+  const inCenter = (e: LevelEntry): Partial<GraphNode> => ({
+    x: e.x,
+    y: e.y,
+    content: (
+      <span className="font-light text-ink" style={{ fontSize: u(24) }}>
+        {e.percent}%
+      </span>
+    ),
+    hint: e.label ? hintOf(e) : `Общий уровень: ${e.percent}%`,
+    active: true,
+    onClick: backFromLevels,
+  });
+  const sceneSphere = typeof levels === 'object' ? tree.find((sp) => sp.key === levels.sphere) : undefined;
+  const sceneEntries = new Map((scene?.entries ?? []).map((e) => [e.id, e]));
+  const entryLook = (e: LevelEntry) => (e.id === scene?.center ? inCenter(e) : onRing(e, sceneSphere));
+  const shownNodes: GraphNode[] = !scene
+    ? nodes
+    : nodes.map((n) => {
+        const e = sceneEntries.get(n.id);
+        return e ? { ...n, ...entryLook(e) } : { ...n, faded: true, active: false };
+      });
+  const shownEdges = edges.slice();
+  // Сфера или подтема чужого курса есть только на кольцах: вылетает из центра
+  if (scene) {
+    const known = new Set(nodes.map((n) => n.id));
+    const center = scene.entries[0];
+    for (const e of scene.entries) {
+      if (known.has(e.id)) continue;
+      const { size } = e.subtopic ? NODE_LOOK.subtopic : NODE_LOOK.sphere;
+      shownNodes.push({ id: e.id, size, content: topicIcon(e.icon, size), label: e.label, showLabel: true, from: { x: center.x, y: center.y }, x: e.x, y: e.y, ...entryLook(e) });
+      if (e !== center) shownEdges.push([center.id, e.id]);
+    }
+  }
+
   // Луч и параллакс фона за курсором (идея из прототипа living-graph-ui): только на главной
   const canvas = useRef<HTMLDivElement>(null);
   const parallax = (e: PointerEvent<HTMLElement>) => {
@@ -246,23 +340,29 @@ function Home() {
     } catch {}
   };
 
+  const levelCaption = skillsFailed
+    ? 'Не удалось загрузить уровни'
+    : !scene
+      ? 'Считаю уровни…'
+      : scene.label
+        ? `${scene.label}: ${scene.percent}%${scene.level ? `, ${scene.level}` : ''}`
+        : scene.entries.length === 1
+          ? EMPTY_LEVELS
+          : `Общий уровень: ${scene.percent}%`;
+
   return (
     <div ref={canvas} onPointerMove={parallax} className="bg-canvas absolute inset-0">
       <Stage>
         <LivingGraph
-          nodes={nodes}
-          edges={edges}
+          nodes={shownNodes}
+          edges={shownEdges}
           radius={layout.radius}
           avoid=".search"
+          view={scene && levels !== 'graph' ? levels : 'graph'}
+          ringOuter={scene?.outer}
+          onExitView={backFromLevels}
           onNodeMoved={prefs.graphMode === 'free' ? keepPosition : undefined}
-          underlay={(pos) =>
-            showSkills ? (
-              // Кольца и подпись только когда навыки загружены, иначе мелькнёт ложные 0%. Подпись дублирует панель
-              skills && <ProgressRings percent={skills.overall_percent} center={pos('me')} caption={false} />
-            ) : (
-              selected && showProgress && <ProgressRings percent={progress ?? 0} center={pos('me')} />
-            )
-          }
+          underlay={(pos) => selected && showProgress && <ProgressRings percent={progress ?? 0} center={pos('me')} />}
         >
           {(pos, recoil) => {
             const anchor = selected && pos(`c-${selected.id}`);
@@ -278,17 +378,6 @@ function Home() {
                       recoil('pending');
                     }}
                     onDone={() => setFlight(null)}
-                  />
-                )}
-                {showSkills && (
-                  <SkillPanel
-                    anchor={pos('me') ?? { x: 0, y: 0 }}
-                    name={user ? user.full_name || user.username : 'Вы'}
-                    skills={skills?.skills ?? NO_SKILLS}
-                    overall={skills ? skills.overall_percent : null}
-                    loading={!skills && !skillsError}
-                    error={skillsError}
-                    onClose={() => setShowSkills(false)}
                   />
                 )}
                 {selected && anchor && (
@@ -315,6 +404,25 @@ function Home() {
           }}
         </LivingGraph>
       </Stage>
+
+      {levelsOpen && (
+        <div
+          role="status"
+          className="level-bar panel absolute left-1/2 z-10 flex w-max -translate-x-1/2 items-center text-ink"
+          style={{ top: u(28), gap: u(16), borderRadius: u(24), padding: `${u(6)} ${u(20)} ${u(6)} ${u(8)}`, fontSize: u(17), maxWidth: 'calc(100% - 120px)' }}
+        >
+          <button onClick={backFromLevels} className="flex shrink-0 items-center rounded-full hover:opacity-70" style={{ gap: u(8), height: u(44), padding: `0 ${u(10)}` }}>
+            <Icon name="back" size={u(18)} />
+            Назад
+          </button>
+          <span className="min-w-0 font-light">{levelCaption}</span>
+          {skillsFailed && (
+            <button onClick={() => setSkillsTry((n) => n + 1)} className="shrink-0 rounded-full hover:opacity-70" style={{ height: u(44), padding: `0 ${u(10)}` }}>
+              Повторить
+            </button>
+          )}
+        </div>
+      )}
 
       {!aiReady && !pending?.error && (
         <div

@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import type { Course } from './api';
-import { edgePath, fitView, homePoints, isNested, POSITIONS_LIMIT, radialLayout, rememberPosition, shouldKeepFit } from './layout';
+import type { Course, Skill } from './api';
+import {
+  cameraFor,
+  edgePath,
+  fitView,
+  homePoints,
+  isNested,
+  LEVEL_OUTER,
+  levelScene,
+  MIN_RING_CHORD,
+  POSITIONS_LIMIT,
+  radialLayout,
+  rememberPosition,
+  ringBands,
+  ringOuter,
+  ringPoints,
+  ringRadius,
+  shouldKeepFit,
+} from './layout';
 import type { Point } from './physics';
 import type { SphereGroup, SubtopicGroup } from './tree';
 
@@ -394,5 +411,219 @@ describe('shouldKeepFit', () => {
   it('вид, который человек уже двигал, сам не вписывается', () => {
     expect(shouldKeepFit(false, false)).toBe(false);
     expect(shouldKeepFit(false, true)).toBe(false);
+  });
+});
+
+describe('ringRadius', () => {
+  const outer = 400;
+
+  it('границы: 0–24 дальнее, 75–100 ближнее', () => {
+    expect([0, 24].map((p) => ringRadius(p, outer))).toEqual([400, 400]);
+    expect([25, 49].map((p) => ringRadius(p, outer))).toEqual([300, 300]);
+    expect([50, 74].map((p) => ringRadius(p, outer))).toEqual([200, 200]);
+    expect([75, 100].map((p) => ringRadius(p, outer))).toEqual([100, 100]);
+  });
+
+  it('не растёт с процентом и даёт ровно четыре значения на равном шаге', () => {
+    const radii = Array.from({ length: 101 }, (_, p) => ringRadius(p, outer));
+    radii.slice(1).forEach((r, i) => expect(r).toBeLessThanOrEqual(radii[i]));
+    expect(Array.from(new Set(radii))).toEqual([400, 300, 200, 100]);
+  });
+
+  it('значения за границами не выходят за кольца', () => {
+    expect(ringRadius(-5, outer)).toBe(400);
+    expect(ringRadius(130, outer)).toBe(100);
+  });
+});
+
+describe('ringBands', () => {
+  it('край полосы лежит посередине между окружностями, от дальней к ближней', () => {
+    expect(ringBands(400)).toEqual([450, 350, 250, 150]);
+  });
+});
+
+describe('ringPoints', () => {
+  const center = { x: 30, y: -20 };
+  const spread = (n: number, percent = 0) => Array.from({ length: n }, (_, i) => ({ id: `n${i}`, percent }));
+  const radiusOf = (p: Point) => dist(p, center);
+
+  it('элемент стоит на кольце своего процента', () => {
+    const points = ringPoints([{ id: 'a', percent: 10 }, { id: 'b', percent: 60 }, { id: 'c', percent: 90 }], center, 0, 400);
+    expect(radiusOf(points.get('a')!)).toBeCloseTo(400, 6);
+    expect(radiusOf(points.get('b')!)).toBeCloseTo(200, 6);
+    expect(radiusOf(points.get('c')!)).toBeCloseTo(100, 6);
+  });
+
+  it('свободное кольцо сохраняет луч сферы', () => {
+    const angles = [-1.2, 0.3, 2.5];
+    const items = angles.map((angle, i) => ({ id: `s${i}`, percent: 30, angle }));
+    const points = ringPoints(items, center, 0, 400);
+    angles.forEach((angle, i) => {
+      const p = points.get(`s${i}`)!;
+      expect(Math.abs(wrap(Math.atan2(p.y - center.y, p.x - center.x) - angle))).toBeLessThan(1e-9);
+    });
+  });
+
+  it('без луча элементы расходятся равномерно от базового угла', () => {
+    const points = ringPoints(spread(4), center, 0, 400);
+    expect(points.get('n0')!.x).toBeCloseTo(430, 6);
+    expect(points.get('n1')!.y).toBeCloseTo(380, 6);
+  });
+
+  it('12 элементов с одним лучом на одном кольце не совпадают', () => {
+    const items = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, percent: 10, angle: 1 }));
+    const points = ringPoints(items, center, 0, 400);
+    expect(new Set(Array.from(points.values()).map((p) => `${p.x.toFixed(3)}:${p.y.toFixed(3)}`)).size).toBe(12);
+    expect(minDistance(points)).toBeGreaterThanOrEqual(MIN_RING_CHORD - 0.01);
+  });
+
+  it('тесное кольцо раздвигает только соседей, далёкий луч не страдает', () => {
+    const items = [
+      { id: 'a', percent: 10, angle: 1 },
+      { id: 'b', percent: 10, angle: 1.05 },
+      { id: 'far', percent: 10, angle: -2 },
+    ];
+    const points = ringPoints(items, center, 0, 400);
+    expect(dist(points.get('a')!, points.get('b')!)).toBeGreaterThanOrEqual(MIN_RING_CHORD - 0.01);
+    const far = points.get('far')!;
+    expect(Math.atan2(far.y - center.y, far.x - center.x)).toBeCloseTo(-2, 6);
+  });
+
+  it.each([2, 3, 5, 8, 12, 24])('%i элементов на ближнем кольце: ringOuter даёт им место', (n) => {
+    const items = Array.from({ length: n }, (_, i) => ({ id: `s${i}`, percent: 100, angle: i * 0.01 }));
+    const outer = ringOuter(items.map((it) => it.percent), LEVEL_OUTER.sphere);
+    expect(minDistance(ringPoints(items, center, 0, outer))).toBeGreaterThanOrEqual(MIN_RING_CHORD - 0.01);
+  });
+
+  it('один элемент и пустой список не падают', () => {
+    expect(ringPoints(spread(1), center, -Math.PI / 2, 400).get('n0')!.y).toBeCloseTo(-420, 6);
+    expect(ringPoints([], center, 0, 400).size).toBe(0);
+  });
+});
+
+describe('ringOuter', () => {
+  it('просторным кольцам хватает минимума', () => {
+    expect(ringOuter([0, 30, 60, 90], 400)).toBe(400);
+    expect(ringOuter([], 400)).toBe(400);
+  });
+
+  it('раздвигает кольца под самое тесное, дальнему нужно меньше ближнего', () => {
+    const near = ringOuter(Array(10).fill(90), 400);
+    const far = ringOuter(Array(10).fill(10), 400);
+    expect(near).toBeGreaterThan(far);
+    expect(far).toBe(400);
+  });
+});
+
+describe('cameraFor', () => {
+  const area = { left: -600, right: 800, top: -500, bottom: 300 };
+
+  it('ставит центр в середину области', () => {
+    const c = { x: 250, y: -130 };
+    const { k, x, y } = cameraFor(c, area, 400);
+    expect(x + c.x * k).toBeCloseTo(100, 6);
+    expect(y + c.y * k).toBeCloseTo(-100, 6);
+  });
+
+  it('кольца целиком в области на любой ширине', () => {
+    const narrow = { left: -150, right: 150, top: -300, bottom: 300 };
+    const edge = ringBands(400)[0];
+    for (const a of [area, narrow]) {
+      const { k } = cameraFor({ x: 0, y: 0 }, a, 400);
+      expect(edge * k * 2).toBeLessThanOrEqual(Math.min(a.right - a.left, a.bottom - a.top));
+    }
+  });
+
+  it('приближает маленькую раскладку больше, чем большую, и не сверх предела', () => {
+    const big = { left: -1500, right: 1500, top: -1500, bottom: 1500 };
+    expect(cameraFor({ x: 0, y: 0 }, area, 300).k).toBeGreaterThan(cameraFor({ x: 0, y: 0 }, area, 600).k);
+    expect(cameraFor({ x: 0, y: 0 }, big, 100).k).toBeLessThanOrEqual(2.5);
+  });
+});
+
+describe('levelScene', () => {
+  const skill = (id: string, percent: number, subtopics: [string, number][] = []): Skill => ({
+    id,
+    sphere: id,
+    icon: null,
+    percent,
+    level: 'Уровень',
+    subtopics: subtopics.map(([key, p]) => ({ id: key, label: key, icon: null, percent: p, level: 'Подуровень' })),
+  });
+  const tree = [sphere('a', [sub('x', 2), sub('y', 1)]), sphere('b', [sub('b', 3)])];
+  const skills = { overall_percent: 40, skills: [skill('a', 30, [['x', 60], ['y', 0]]), skill('b', 50, [['b', 50]])] };
+  const homes = radialLayout(tree).positions;
+  const entry = (scene: NonNullable<ReturnType<typeof levelScene>>, id: string) => scene.entries.find((e) => e.id === id)!;
+
+  it('уровни: центр me с общим процентом, сферы на своём луче и кольце', () => {
+    const scene = levelScene(tree, skills, 'levels', homes)!;
+    expect(scene.center).toBe('me');
+    expect(scene.percent).toBe(40);
+    expect(scene.entries.map((e) => e.id)).toEqual(['me', 'sp-a', 'sp-b']);
+    const a = entry(scene, 'sp-a');
+    expect(Math.hypot(a.x, a.y)).toBeCloseTo(ringRadius(30, scene.outer), 6);
+    expect(angleOf(a)).toBeCloseTo(angleOf(homes.get('sp-a')!), 6);
+    expect(a.sphere).toBe('a');
+    expect(a.percent).toBe(30);
+  });
+
+  it('уровни считаются вокруг сохранённого места пользователя', () => {
+    const moved = new Map(homes).set('me', { x: 100, y: 50 });
+    const scene = levelScene(tree, skills, 'levels', moved)!;
+    const a = entry(scene, 'sp-a');
+    expect(entry(scene, 'me')).toMatchObject({ x: 100, y: 50 });
+    expect(dist(a, { x: 100, y: 50 })).toBeCloseTo(ringRadius(30, scene.outer), 6);
+  });
+
+  it('сфера: центр на её доме, подтема с узлом и подтема с одним курсом переиспользуют узлы графа', () => {
+    const scene = levelScene(tree, skills, { sphere: 'a' }, homes)!;
+    const home = homes.get('sp-a')!;
+    expect(scene.center).toBe('sp-a');
+    expect(entry(scene, 'sp-a')).toMatchObject(home);
+    expect(scene.entries.map((e) => e.id)).toEqual(['sp-a', 'st-x', 'c-y-0']);
+    expect(entry(scene, 'c-y-0')).toMatchObject({ label: 'y', percent: 0, subtopic: 'y' });
+    expect(dist(entry(scene, 'st-x'), home)).toBeCloseTo(ringRadius(60, scene.outer), 6);
+  });
+
+  it('несколько курсов прямо на сфере: один узел подтемы на первом курсе', () => {
+    const scene = levelScene(tree, skills, { sphere: 'b' }, homes)!;
+    expect(scene.entries.map((e) => e.id)).toEqual(['sp-b', 'c-b-0']);
+  });
+
+  it('сфера без данных в ответе считается нулевой, а не падает', () => {
+    const scene = levelScene(tree, { overall_percent: 0, skills: [] }, { sphere: 'a' }, homes)!;
+    expect(scene.percent).toBe(0);
+    expect(entry(scene, 'st-x').percent).toBe(0);
+    expect(levelScene(tree, { overall_percent: 0, skills: [] }, 'levels', homes)!.entries).toHaveLength(3);
+  });
+
+  it('сфера чужого курса, которого нет на графе, получает свои узлы', () => {
+    const data = { overall_percent: 30, skills: [...skills.skills, skill('z', 80, [['q', 80]])] };
+    const levels = levelScene(tree, data, 'levels', homes)!;
+    expect(entry(levels, 'sp-z').percent).toBe(80);
+    const scene = levelScene(tree, data, { sphere: 'z' }, homes)!;
+    expect(entry(scene, 'sp-z')).toMatchObject({ x: entry(levels, 'sp-z').x, y: entry(levels, 'sp-z').y });
+    expect(entry(scene, 'st-q').percent).toBe(80);
+  });
+
+  it('пустое дерево и неизвестная сфера', () => {
+    const empty = new Map<string, Point>([['me', { x: 0, y: 0 }]]);
+    expect(levelScene([], { overall_percent: 0, skills: [] }, 'levels', empty)!.entries.map((e) => e.id)).toEqual(['me']);
+    expect(levelScene(tree, skills, { sphere: 'нет' }, homes)).toBeNull();
+  });
+
+  it('сфера с одной подтемой', () => {
+    const one = [sphere('o', [sub('t', 1)])];
+    const scene = levelScene(one, { overall_percent: 0, skills: [skill('o', 0, [['t', 0]])] }, { sphere: 'o' }, radialLayout(one).positions)!;
+    expect(scene.entries).toHaveLength(2);
+  });
+
+  it('12 подтем на одном кольце: узлы не накладываются, кольца раздвигаются', () => {
+    const many = [sphere('m', Array.from({ length: 12 }, (_, i) => sub(`t${i}`, 1)))];
+    const data = { overall_percent: 100, skills: [skill('m', 100, many[0].subtopics.map((st): [string, number] => [st.key, 100]))] };
+    const scene = levelScene(many, data, { sphere: 'm' }, radialLayout(many).positions)!;
+    const points = new Map(scene.entries.map((e) => [e.id, { x: e.x, y: e.y }]));
+    expect(minDistance(points)).toBeGreaterThanOrEqual(MIN_RING_CHORD - 0.01);
+    expect(scene.outer).toBeGreaterThan(LEVEL_OUTER.sphere);
   });
 });

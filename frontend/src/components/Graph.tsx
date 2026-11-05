@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icons';
-import { edgePath, fitView, shouldKeepFit, type Area } from '@/lib/layout';
+import { cameraFor, edgePath, fitView, ringBands, shouldKeepFit, type Area, type LevelView, type View } from '@/lib/layout';
 import { SPRING } from '@/lib/flightPath';
 import { kickAway, stepPhysics, type Body, type Point } from '@/lib/physics';
 import { STAGE, u } from '@/lib/units';
@@ -24,9 +24,11 @@ export interface GraphNode {
   delay?: number;
   hidden?: boolean; // участвует в раскладке, но невидим и не ловит указатель
   pop?: boolean; // появляется с пружинным перелётом, а его связь прорастает от родителя
+  faded?: boolean; // плавно гаснет: не ловит указатель, не участвует в симуляции и стоит, где был
+  note?: string; // дополнение к подписи, не обрезается вместе с ней (процент на кольце)
+  hint?: string; // подсказка при наведении и имя для экранного диктора, по умолчанию label
+  from?: Point; // откуда вылетает новый узел, по умолчанию сразу дома
 }
-
-type View = { k: number; x: number; y: number };
 
 // Сцена 1353×1117 в единицах макета, центрируется в холсте
 export function Stage({ children }: { children: ReactNode }) {
@@ -52,6 +54,10 @@ const FIT_EASE = 0.08;
 const FIT_BAR_GAP = 16; // зазор между графом и строкой поиска, px макета
 // Отдача при посадке узла: докуда достаёт, мировые px, и начальная скорость соседа вплотную
 const RECOIL = { range: 340, strength: 12 };
+const VIEW_CLOSE = 0.5; // вид вернулся к сохранённому, px макета
+const FADE_MS = 220; // узлы и связи гаснут в уровнях и приглушаются при наведении
+
+type Level = { center: Point; outer: number };
 
 export function LivingGraph({
   nodes,
@@ -60,6 +66,9 @@ export function LivingGraph({
   avoid,
   underlay,
   onNodeMoved,
+  view: mode = 'graph',
+  ringOuter = 0,
+  onExitView,
   children,
 }: {
   nodes: GraphNode[];
@@ -73,6 +82,11 @@ export function LivingGraph({
   // Узел перетащили и отпустили. Хозяин графа делает эту точку новым домом, и узел остаётся на месте.
   // Без обработчика отпущенный узел возвращается домой
   onNodeMoved?: (id: string, p: Point) => void;
+  // Режим уровней: центр колец — me или сфера, камера наезжает на него, узлы не таскаются.
+  // Дома на кольцах задаёт хозяин графа через x, y узлов, сохранённый вид возвращается при выходе
+  view?: 'graph' | LevelView;
+  ringOuter?: number; // радиус дальнего кольца
+  onExitView?: () => void; // клик по фону в режиме уровней
   // Поверх связей в координатах сцены (панель курса), получает позиции на экране и толчок соседей от узла
   children?: (pos: (id: string) => Point | undefined, recoil: (id: string) => void) => ReactNode;
 }) {
@@ -84,6 +98,10 @@ export function LivingGraph({
   const drag = useRef<{ id: string; start: Point; moved: boolean } | null>(null);
   const pan = useRef<{ start: Point; from: View } | null>(null);
   const suppressClick = useRef<string | null>(null);
+  const savedView = useRef<View | null>(null); // вид до входа в уровни: вернётся при выходе, fitted они не трогают
+  const backgroundDown = useRef(false);
+  const rings = useRef<Level>({ center: { x: 0, y: 0 }, outer: 1 }); // последние кольца: при выходе они гаснут на месте
+  const ringsShown = useRef(false);
   const [hover, setHover] = useState<string | null>(null);
   const [, setFrame] = useState(0);
   const nodesRef = useRef(nodes);
@@ -103,10 +121,22 @@ export function LivingGraph({
   avoidRef.current = avoid;
   onNodeMovedRef.current = onNodeMoved;
 
+  // Центр колец — дом узла, а не живое тело: кольца и камера не дрожат вместе с симуляцией
+  const centerId = mode === 'graph' ? null : mode === 'levels' ? 'me' : `sp-${mode.sphere}`;
+  const centerNode = centerId ? nodes.find((n) => n.id === centerId) : undefined;
+  const level: Level | null = centerNode ? { center: { x: centerNode.x, y: centerNode.y }, outer: ringOuter } : null;
+  const levelRef = useRef(level);
+  levelRef.current = level;
+  if (level) rings.current = level;
+  // Кольца переезжают только между масштабами: при появлении они сразу на месте
+  const ringsMove = ringsShown.current && !!level;
+  ringsShown.current = !!level;
+
   // Новые узлы появляются на подсказанной позиции и «будят» симуляцию
   for (const n of nodes) {
     if (!bodies.current.has(n.id)) {
-      bodies.current.set(n.id, { x: n.x, y: n.y, vx: 0, vy: 0 });
+      const at = n.from ?? n;
+      bodies.current.set(n.id, { x: at.x, y: at.y, vx: 0, vy: 0 });
       alpha.current = Math.max(alpha.current, 0.6);
     }
   }
@@ -149,6 +179,7 @@ export function LivingGraph({
         // Клик по фону с дрожью руки — ещё не сдвиг, вид остаётся вписанным
         if (fitted.current && Math.hypot(p.x - start.x, p.y - start.y) <= DRAG_THRESHOLD) return;
         fitted.current = false;
+        savedView.current = null; // человек сам ведёт вид: возврат больше не нужен
         view.current = { k: from.k, x: from.x + p.x - start.x, y: from.y + p.y - start.y };
       }
     };
@@ -185,23 +216,35 @@ export function LivingGraph({
         bottom: (bottom - rect.top) / scale - STAGE.oy,
       };
     };
+    // Для уровней ещё и ниже подписи режима, у неё свой размер на телефоне
+    const levelArea = (): Area | null => {
+      const area = visibleArea();
+      const rect = layer.current?.getBoundingClientRect();
+      const bar = document.querySelector('.level-bar')?.getBoundingClientRect();
+      if (!area || !rect || !bar) return area;
+      const scale = rect.width / STAGE.w;
+      return { ...area, top: Math.max(area.top, (bar.bottom - rect.top) / scale - STAGE.oy + FIT_BAR_GAP) };
+    };
 
     const onWheel = (e: WheelEvent) => {
       // Колесо над панелью прокручивает её список, а не масштабирует граф
       if ((e.target as Element | null)?.closest?.('.training-panel')) return;
       e.preventDefault();
+      if (levelRef.current) return; // в уровнях вид ведёт камера
       const p = toStage(e.clientX, e.clientY);
       if (!p) return;
       const v = view.current;
       const k = Math.min(ZOOM.max, Math.max(ZOOM.min, v.k * Math.exp(-e.deltaY * 0.0015)));
       fitted.current = false;
+      savedView.current = null;
       // Зум вокруг курсора
       view.current = { k, x: p.x - ((p.x - v.x) / v.k) * k, y: p.y - ((p.y - v.y) / v.k) * k };
     };
 
     const tick = () => {
       const a = alpha.current;
-      const list = nodesRef.current;
+      // Погасшие не толкают видимых, а при выходе плывут домой оттуда, где стояли
+      const list = nodesRef.current.filter((n) => !n.faded);
       const pinned = drag.current?.moved ? drag.current.id : null;
       if (still) {
         // Без анимации: узлы сразу дома, таскать можно, но отпущенный узел встаёт на место без полёта
@@ -213,16 +256,31 @@ export function LivingGraph({
         stepPhysics(bodies.current, list, edgesRef.current, a, pinned);
         alpha.current = drag.current ? Math.max(a, 0.3) : a * ALPHA_DECAY;
       }
-      // Пока узел в руке, вид стоит: иначе точка под курсором уезжала бы от него
-      if (fitted.current && !drag.current?.moved) {
-        const ease = still ? 1 : FIT_EASE;
+      const lv = levelRef.current;
+      if (lv && !savedView.current) savedView.current = { ...view.current };
+      // Вид, вписанный до уровней, просто вписывается снова: граф мог измениться
+      if (!lv && fitted.current) savedView.current = null;
+      const ease = still ? 1 : FIT_EASE;
+      let target: View | null = null;
+      if (lv) {
+        const area = levelArea();
+        if (area) target = cameraFor(lv.center, area, lv.outer);
+      } else if (savedView.current) {
+        target = savedView.current;
+      } else if (fitted.current && !drag.current?.moved) {
+        // Пока узел в руке, вид стоит: иначе точка под курсором уезжала бы от него
         const area = visibleArea();
-        if (area) {
-          // Рамка по домашним точкам, а не по телам: вид не дёргается вместе с симуляцией,
-          // а «Вернуть вид» покажет и узел, брошенный далеко
-          const target = fitView(nodesRef.current.map((n) => ({ x: n.x, y: n.y })), area);
-          const { k, x, y } = view.current;
-          view.current = { k: k + (target.k - k) * ease, x: x + (target.x - x) * ease, y: y + (target.y - y) * ease };
+        // Рамка по домашним точкам, а не по телам: вид не дёргается вместе с симуляцией,
+        // а «Вернуть вид» покажет и узел, брошенный далеко
+        if (area) target = fitView(nodesRef.current.map((n) => ({ x: n.x, y: n.y })), area);
+      }
+      if (target) {
+        const { k, x, y } = view.current;
+        view.current = { k: k + (target.k - k) * ease, x: x + (target.x - x) * ease, y: y + (target.y - y) * ease };
+        const home = savedView.current;
+        if (!lv && home && Math.abs(home.k - view.current.k) < 1e-3 && Math.hypot(home.x - view.current.x, home.y - view.current.y) < VIEW_CLOSE) {
+          view.current = home;
+          savedView.current = null;
         }
       }
       setFrame((f) => (f + 1) % 1e6);
@@ -257,27 +315,34 @@ export function LivingGraph({
     alpha.current = Math.max(alpha.current, 0.3); // остывшая симуляция иначе не заметит толчка
   };
 
-  // Соседи узла под курсором — подсвечиваем, остальное приглушаем (как в Obsidian)
+  // Соседи узла под курсором — подсвечиваем, остальное приглушаем (как в Obsidian). На кольцах всё и так на виду
+  const lit = level ? null : hover;
   const neighbours = new Set<string>();
-  if (hover) {
-    neighbours.add(hover);
+  if (lit) {
+    neighbours.add(lit);
     for (const [a, b] of edges) {
-      if (a === hover) neighbours.add(b);
-      if (b === hover) neighbours.add(a);
+      if (a === lit) neighbours.add(b);
+      if (b === lit) neighbours.add(a);
     }
   }
   const hiddenIds = new Set(nodes.filter((n) => n.hidden).map((n) => n.id));
+  const fadedIds = new Set(nodes.filter((n) => n.faded).map((n) => n.id));
   const popIds = new Set(nodes.filter((n) => n.pop).map((n) => n.id));
-  const dim = (id: string) => hover !== null && !neighbours.has(id);
+  const dim = (id: string) => lit !== null && !neighbours.has(id);
 
   const startDrag = (id: string) => (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    if (level) return;
     const p = toStage(e.clientX, e.clientY);
     if (p) drag.current = { id, start: p, moved: false };
   };
   const startPan = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    if (level) {
+      backgroundDown.current = true;
+      return;
+    }
     const p = toStage(e.clientX, e.clientY);
     if (!p) return;
     pan.current = { start: p, from: { ...view.current } };
@@ -289,7 +354,11 @@ export function LivingGraph({
     view.current = { k, x: (v.x / v.k) * k, y: (v.y / v.k) * k };
   };
   const reset = () => {
-    fitted.current = true;
+    if (!level) fitted.current = true;
+  };
+  const clickBackground = () => {
+    if (backgroundDown.current && level) onExitView?.();
+    backgroundDown.current = false;
   };
   const click = (n: GraphNode) => () => {
     if (suppressClick.current === n.id) {
@@ -300,7 +369,13 @@ export function LivingGraph({
   };
 
   return (
-    <div ref={layer} onPointerDown={startPan} onDoubleClick={reset} className="pointer-events-auto absolute inset-0 cursor-grab select-none">
+    <div
+      ref={layer}
+      onPointerDown={startPan}
+      onClick={clickBackground}
+      onDoubleClick={reset}
+      className={`pointer-events-auto absolute inset-0 select-none ${level ? 'cursor-default' : 'cursor-grab'}`}
+    >
       {/* touch-none только здесь, на узлах и кнопках: на панелях касание прокручивает список */}
       <div
         className="absolute inset-0 touch-none"
@@ -309,27 +384,29 @@ export function LivingGraph({
           transformOrigin: `${u(STAGE.ox)} ${u(STAGE.oy)}`,
         }}
       >
+        <LevelRings {...rings.current} shown={!!level} moving={ringsMove} />
         {underlay?.(world)}
         <svg className="absolute inset-0 h-full w-full overflow-visible" viewBox={`${-STAGE.ox} ${-STAGE.oy} ${STAGE.w} ${STAGE.h}`} aria-hidden>
           {edges.map(([a, b]) => {
             const p = world(a);
             const q = world(b);
             if (!p || !q || hiddenIds.has(a) || hiddenIds.has(b)) return null;
-            const faded = hover !== null && !(neighbours.has(a) && neighbours.has(b));
+            const faded = lit !== null && !(neighbours.has(a) && neighbours.has(b));
+            const gone = fadedIds.has(a) || fadedIds.has(b);
             const grow = popIds.has(a) || popIds.has(b);
             return (
               <path
                 key={`${a}-${b}`}
-                d={radius > 0 ? edgePath(p, q) : `M${p.x} ${p.y}L${q.x} ${q.y}`}
+                d={radius > 0 && !level ? edgePath(p, q) : `M${p.x} ${p.y}L${q.x} ${q.y}`}
                 fill="none"
                 stroke="var(--edge)"
                 strokeWidth={6}
                 strokeLinecap="round"
                 pathLength={grow ? 1 : undefined}
                 strokeDasharray={grow ? 1 : undefined}
-                className={grow ? 'edge-grow' : undefined}
-                opacity={faded ? 0.25 : 1}
-                style={{ transition: 'opacity 150ms' }}
+                className={`graph-fade ${grow ? 'edge-grow' : ''}`}
+                opacity={gone ? 0 : faded ? 0.25 : 1}
+                style={{ transition: `opacity ${FADE_MS}ms` }}
               />
             );
           })}
@@ -344,19 +421,23 @@ export function LivingGraph({
       >
         {nodes.map((n) => {
           const b = world(n.id)!;
-          const Tag = n.onClick ? 'button' : 'div';
           const dragging = drag.current?.id === n.id && drag.current.moved;
           return (
-            <Tag
+            // Всегда кнопка: подтема становится нажимаемой на кольцах, и смена тега пересоздала бы узел посреди полёта
+            <button
               key={n.id}
+              type="button"
               onClick={click(n)}
               onPointerDown={startDrag(n.id)}
               onPointerEnter={() => setHover(n.id)}
               onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
-              aria-label={n.label}
-              title={n.label}
-              className={`node node-in group pointer-events-auto absolute touch-none flex items-center justify-center rounded-full ${
-                dragging ? 'cursor-grabbing' : n.onClick ? 'cursor-pointer' : 'cursor-grab'
+              aria-label={n.hint ?? n.label}
+              aria-hidden={n.faded || undefined}
+              aria-disabled={!n.onClick || undefined}
+              tabIndex={n.onClick && !n.faded ? undefined : -1}
+              title={n.hint ?? n.label}
+              className={`node node-in graph-fade group pointer-events-auto absolute touch-none flex items-center justify-center rounded-full ${
+                dragging ? 'cursor-grabbing' : n.onClick ? 'cursor-pointer' : level ? 'cursor-default' : 'cursor-grab'
               } focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white ${
                 n.active ? 'ring-[3px] ring-white/80' : ''
               } ${n.pulse ? 'pulse-soft' : ''} ${n.pop ? 'node-pop' : ''}`}
@@ -366,9 +447,10 @@ export function LivingGraph({
                 width: u(n.size),
                 height: u(n.size),
                 transform: `translate(-50%, -50%) scale(${dragging ? 1.08 : 1})`,
-                opacity: dim(n.id) ? 0.35 : 1,
+                opacity: n.faded ? 0 : dim(n.id) ? 0.35 : 1,
                 visibility: n.hidden ? 'hidden' : undefined,
-                transition: 'transform 150ms ease-out, opacity 150ms',
+                pointerEvents: n.faded ? 'none' : undefined,
+                transition: `transform 150ms ease-out, opacity ${FADE_MS}ms`,
                 animationDelay: n.delay ? `${n.delay}ms` : undefined,
                 ...(n.pop ? ({ '--spring': SPRING } as CSSProperties) : null),
               }}
@@ -376,21 +458,32 @@ export function LivingGraph({
               {n.content}
               {n.label && (
                 <span
-                  className={`pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap font-light text-ink/80 transition-opacity ${
+                  className={`pointer-events-none absolute left-1/2 top-full -translate-x-1/2 whitespace-nowrap font-light transition-opacity ${
                     n.showLabel || dragging || hover === n.id ? 'opacity-100' : 'opacity-0 group-focus-visible:opacity-100'
-                  }`}
-                  style={{ marginTop: u(10), fontSize: u(16), maxWidth: u(n.labelWidth ?? 260), overflow: 'hidden', textOverflow: 'ellipsis' }}
+                  } ${n.note ? 'flex text-ink' : 'text-ink/80'}`}
+                  style={{ marginTop: u(10), fontSize: u(16), maxWidth: u(n.labelWidth ?? 260), overflow: 'hidden', textOverflow: 'ellipsis', gap: n.note ? u(6) : undefined }}
                 >
-                  {n.label}
+                  {n.note ? (
+                    <>
+                      <span className="min-w-0 truncate">{n.label}</span>
+                      <span className="shrink-0">{n.note}</span>
+                    </>
+                  ) : (
+                    n.label
+                  )}
                 </span>
               )}
-            </Tag>
+            </button>
           );
         })}
       </div>
 
-      {/* Управление видом */}
-      <div className="absolute flex touch-none flex-col" style={{ right: u(28), top: u(28), gap: u(10) }} onPointerDown={(e) => e.stopPropagation()}>
+      {/* Управление видом: в уровнях вид ведёт камера */}
+      <div
+        className="absolute flex touch-none flex-col"
+        style={{ right: u(28), top: u(28), gap: u(10), display: level ? 'none' : undefined }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
         {[
           { icon: 'plus' as const, label: 'Приблизить', onClick: () => zoomBy(1.25) },
           { icon: 'minus' as const, label: 'Отдалить', onClick: () => zoomBy(0.8) },
@@ -412,8 +505,31 @@ export function LivingGraph({
   );
 }
 
-// Кольца уровня владения навыком — кадр «MacBook Pro 16 - 1»: Ø691 / Ø523 / внутренний диск растёт с прогрессом
-export function ProgressRings({ percent, center = { x: 0, y: 0 }, caption = true }: { percent: number; center?: Point; caption?: boolean }) {
+// Четыре диска стопкой под узлами: к центру светлее. Смонтированы всегда, чтобы плавно появляться и гаснуть.
+// Диски посчитаны для одного радиуса, другой радиус даёт transform: так кольца едут и масштабируются без перерисовки
+const RING_BASE = 400;
+
+function LevelRings({ center, outer, shown, moving }: Level & { shown: boolean; moving: boolean }) {
+  return (
+    <div
+      aria-hidden
+      className={`pointer-events-none absolute ${moving ? 'level-rings-move' : 'level-rings'}`}
+      style={{
+        left: u(STAGE.ox),
+        top: u(STAGE.oy),
+        opacity: shown ? 1 : 0,
+        transform: `translate(${u(center.x)}, ${u(center.y)}) scale(${outer / RING_BASE})`,
+      }}
+    >
+      {ringBands(RING_BASE).map((r, i) => (
+        <div key={r} className="absolute rounded-full" style={{ left: u(-r), top: u(-r), width: u(2 * r), height: u(2 * r), background: `var(--level-${i + 1})` }} />
+      ))}
+    </div>
+  );
+}
+
+// Прогресс выбранного курса — кадр «MacBook Pro 16 - 1»: Ø691 / Ø523 / внутренний диск растёт с прогрессом
+export function ProgressRings({ percent, center = { x: 0, y: 0 } }: { percent: number; center?: Point }) {
   const inner = 200 + (Math.max(0, Math.min(100, percent)) / 100) * 300;
   const ring = (d: number, color: string) => (
     <div
@@ -426,14 +542,12 @@ export function ProgressRings({ percent, center = { x: 0, y: 0 }, caption = true
       {ring(691, 'var(--ring-1)')}
       {ring(523, 'var(--ring-2)')}
       {ring(inner, 'var(--ring-3)')}
-      {caption && (
-        <p
-          className="absolute -translate-x-1/2 whitespace-nowrap font-light text-ink/80"
-          style={{ left: u(STAGE.ox + center.x), top: u(STAGE.oy + center.y + 360), fontSize: u(18) }}
-        >
-          Уровень владения: {percent}%
-        </p>
-      )}
+      <p
+        className="absolute -translate-x-1/2 whitespace-nowrap font-light text-ink/80"
+        style={{ left: u(STAGE.ox + center.x), top: u(STAGE.oy + center.y + 360), fontSize: u(18) }}
+      >
+        Уровень владения: {percent}%
+      </p>
     </div>
   );
 }
