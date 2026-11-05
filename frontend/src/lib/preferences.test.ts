@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canSend, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, toRemotePatch, type Prefs } from './preferences';
+import { canSend, fitsKeepalive, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, toRemotePatch, type Prefs } from './preferences';
 
 const local = (p: Partial<Prefs> = {}): Prefs => ({ ...DEFAULT_PREFS, ...p });
 
@@ -73,5 +73,49 @@ describe('keepLocalChanges', () => {
     const merged = local({ theme: 'light', glassBlur: 30 });
     const mine = local({ theme: 'glass', glassBlur: 30 });
     expect(keepLocalChanges(merged, mine, new Set(['theme'] as const))).toMatchObject({ theme: 'glass', glassBlur: 30 });
+  });
+});
+
+describe('правки до первого слияния', () => {
+  const d = (...k: (keyof Prefs)[]) => new Set<keyof Prefs>(k);
+
+  it('смена пользователя выбрасывает правки, первый вход сохраняет', () => {
+    expect(scopeDirty(d('theme'), 'a', 'b').size).toBe(0);
+    expect([...scopeDirty(d('theme'), null, 'a')]).toEqual(['theme']);
+    expect([...scopeDirty(d('theme'), 'a', 'a')]).toEqual(['theme']);
+  });
+
+  it('анонимные правки не отслеживаются', () => {
+    expect(tracksDirty(false, null)).toBe(false);
+    expect(tracksDirty(true, null)).toBe(true);
+    expect(tracksDirty(true, 'a')).toBe(false);
+  });
+
+  it('анонимные позиции в аккаунт не уходят, пустые тоже', () => {
+    const mine = local({ positions: { a: { x: 1, y: 2 } } });
+    expect(planLogin(mine, {}, false, d()).send).not.toHaveProperty('positions');
+    expect(planLogin(local(), { positions: { b: { x: 1, y: 1 } } }, false, d()).send).not.toHaveProperty('positions');
+  });
+
+  it('анонимная тема: аккаунт важнее, а при пустом аккаунте уходит своя', () => {
+    const mine = local({ theme: 'glass' });
+    const withRemote = planLogin(mine, { theme: 'light' }, false, d());
+    expect(withRemote.next.theme).toBe('light');
+    expect(withRemote.send).not.toHaveProperty('theme');
+    expect(planLogin(mine, {}, false, d()).send.theme).toBe('glass');
+  });
+
+  it('правка того же пользователя при входе сохраняется и отправляется', () => {
+    const mine = local({ theme: 'glass', positions: {} });
+    const r = planLogin(mine, { theme: 'light', positions: { a: { x: 1, y: 1 } } }, false, d('theme', 'positions'));
+    expect(r.next.theme).toBe('glass');
+    expect(r.send).toMatchObject({ theme: 'glass', positions: {} });
+  });
+});
+
+describe('fitsKeepalive', () => {
+  it('большое тело идёт обычным fetch', () => {
+    expect(fitsKeepalive('{"a":1}')).toBe(true);
+    expect(fitsKeepalive('x'.repeat(30000))).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { api, type RemotePrefs } from './api';
+import { api, tokens, type RemotePrefs } from './api';
 import { useAuth } from './auth';
 
 export const THEMES = [
@@ -109,6 +109,40 @@ export function keepLocalChanges(merged: Prefs, local: Prefs, dirty: ReadonlySet
   return out;
 }
 
+// Правки считаются «до первого слияния» только пока человек входит (есть токен), но аккаунт ещё не сведён.
+// Анонимные правки в аккаунт не попадают
+export function tracksDirty(hasToken: boolean, mergedFor: string | null): boolean {
+  return hasToken && mergedFor === null;
+}
+
+// Смена пользователя (A -> B) выбрасывает правки, сделанные до этого; первый вход после загрузки их сохраняет
+export function scopeDirty(dirty: ReadonlySet<keyof Prefs>, prevUserId: string | null, nextUserId: string): Set<keyof Prefs> {
+  return prevUserId !== null && prevUserId !== nextUserId ? new Set() : new Set(dirty);
+}
+
+// Первое слияние с аккаунтом: что показать и что отправить.
+// Тема, размытие, режим: аккаунт важнее, свои значения уходят, только если в аккаунте пусто или человек их менял сам.
+// Позиции из браузера в аккаунт не отправляются, кроме правок этого человека в момент входа
+export function planLogin(
+  local: Prefs,
+  remote: RemotePrefs | null | undefined,
+  userChanged: boolean,
+  dirty: ReadonlySet<keyof Prefs>,
+): { next: Prefs; send: PrefsUpdate } {
+  const next = keepLocalChanges(mergePreferences(local, remote, userChanged), local, dirty);
+  const send: PrefsUpdate = {};
+  if (dirty.has('theme') || remote?.theme === undefined) send.theme = next.theme;
+  if (dirty.has('glassBlur') || remote?.glass_blur === undefined) send.glassBlur = next.glassBlur;
+  if (dirty.has('graphMode') || remote?.graph_mode === undefined) send.graphMode = next.graphMode;
+  if (dirty.has('positions')) send.positions = next.positions;
+  return { next, send };
+}
+
+// Тело keepalive-запроса ограничено примерно 64 КБ; больше отправляем обычным fetch
+export function fitsKeepalive(body: string): boolean {
+  return body.length * 3 < 60000;
+}
+
 function readLocal(): Partial<Prefs> | null {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -171,9 +205,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     if (!canSend(queue, userId.current)) return;
     const owner = queue.owner;
     pending.current = EMPTY_QUEUE;
+    const body = toRemotePatch(queue.patch);
     try {
-      await api.updatePreferences(toRemotePatch(queue.patch), keepalive);
-      setSaveError(null);
+      await api.updatePreferences(body, keepalive && fitsKeepalive(JSON.stringify(body)));
+      if (owner === userId.current) setSaveError(null);
     } catch {
       // Локальное значение остаётся; изменение вернётся в очередь и уйдёт со следующим сохранением,
       // но только если аккаунт не сменился
@@ -181,7 +216,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         const cur = pending.current;
         pending.current = { owner, patch: { ...queue.patch, ...(cur.owner === owner ? cur.patch : {}) } };
       }
-      setSaveError('Не удалось сохранить в аккаунте. Настройки сохранены в этом браузере, попробуем снова при следующем изменении.');
+      if (owner === userId.current) setSaveError('Не удалось сохранить в аккаунте. Настройки сохранены в этом браузере, попробуем снова при следующем изменении.');
     }
   }, []);
 
@@ -193,7 +228,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const update = useCallback(
     (partial: PrefsUpdate) => {
       commit(sanitize({ ...prefsRef.current, ...partial }));
-      for (const k of Object.keys(partial)) dirty.current.add(k as keyof Prefs);
+      if (tracksDirty(!!tokens.get(), merged.current)) for (const k of Object.keys(partial)) dirty.current.add(k as keyof Prefs);
       if (!userId.current) return;
       // Частые изменения (ползунок, перетаскивание) склеиваются в один запрос
       pending.current = queueChange(pending.current, userId.current, partial);
@@ -211,7 +246,9 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         if (timer.current) clearTimeout(timer.current);
         timer.current = null;
         pending.current = EMPTY_QUEUE;
+        setSaveError(null);
       }
+      dirty.current = scopeDirty(dirty.current, userId.current, user.id);
       userId.current = user.id;
       if (merged.current === user.id) return;
       merged.current = user.id;
@@ -221,18 +258,12 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       } catch {}
       const changed = !!owner && owner !== user.id;
       const remote = user.preferences ?? null;
-      const next = keepLocalChanges(mergePreferences(prefsRef.current, remote, changed), prefsRef.current, dirty.current);
+      const { next, send: missing } = planLogin(prefsRef.current, remote, changed, dirty.current);
       commit(next);
       try {
         localStorage.setItem(OWNER_KEY, user.id);
       } catch {}
-      // Чего нет в аккаунте, то отправляем из браузера (позиции — только свои)
-      const missing: PrefsUpdate = {};
-      const d = dirty.current;
-      if (d.has('theme') || remote?.theme === undefined) missing.theme = next.theme;
-      if (d.has('glassBlur') || remote?.glass_blur === undefined) missing.glassBlur = next.glassBlur;
-      if (d.has('graphMode') || remote?.graph_mode === undefined) missing.graphMode = next.graphMode;
-      if (d.has('positions') || (remote?.positions === undefined && Object.keys(next.positions).length)) missing.positions = next.positions;
+      // Чего нет в аккаунте или что менял сам человек, отправляем; анонимные позиции не отправляем
       dirty.current = new Set();
       if (Object.keys(missing).length) {
         pending.current = queueChange(pending.current, user.id, missing);
@@ -241,6 +272,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     } else {
       userId.current = null;
       merged.current = null;
+      dirty.current = new Set();
+      setSaveError(null);
       pending.current = EMPTY_QUEUE;
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
