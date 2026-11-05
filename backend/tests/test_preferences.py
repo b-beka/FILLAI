@@ -1,0 +1,94 @@
+"""Тесты настроек пользователя в аккаунте"""
+import json
+
+from app.auth import get_password_hash
+from app.db_models import User
+
+URL = "/api/auth/me/preferences"
+
+
+def _raw(client, headers, raw: str):
+    # Сырое тело: стандартный сериализатор клиента не пропустит NaN
+    return client.patch(URL, content=raw, headers={**headers, "Content-Type": "application/json"})
+
+
+def test_requires_auth(client):
+    assert client.patch(URL, json={"theme": "dark"}).status_code == 401
+
+
+def test_merge_fields(client, auth_headers):
+    r = client.patch(URL, json={"theme": "dark", "glass_blur": 12}, headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json() == {"theme": "dark", "glass_blur": 12}
+    r = client.patch(URL, json={"graph_mode": "free"}, headers=auth_headers)
+    assert r.json() == {"theme": "dark", "glass_blur": 12, "graph_mode": "free"}
+
+
+def test_invalid_theme(client, auth_headers):
+    assert client.patch(URL, json={"theme": "neon"}, headers=auth_headers).status_code == 422
+
+
+def test_all_themes(client, auth_headers):
+    for t in ("silver", "dark", "light", "glass"):
+        assert client.patch(URL, json={"theme": t}, headers=auth_headers).status_code == 200
+
+
+def test_glass_blur_bounds(client, auth_headers):
+    assert client.patch(URL, json={"glass_blur": 41}, headers=auth_headers).status_code == 422
+    assert client.patch(URL, json={"glass_blur": -1}, headers=auth_headers).status_code == 422
+    assert client.patch(URL, json={"glass_blur": 0}, headers=auth_headers).status_code == 200
+    assert client.patch(URL, json={"glass_blur": 40}, headers=auth_headers).status_code == 200
+
+
+def test_graph_mode(client, auth_headers):
+    assert client.patch(URL, json={"graph_mode": "free"}, headers=auth_headers).status_code == 200
+    assert client.patch(URL, json={"graph_mode": "fixed"}, headers=auth_headers).status_code == 200
+    assert client.patch(URL, json={"graph_mode": "other"}, headers=auth_headers).status_code == 422
+
+
+def test_positions_limit(client, auth_headers):
+    ok = {f"n{i}": {"x": i, "y": -i} for i in range(200)}
+    assert client.patch(URL, json={"positions": ok}, headers=auth_headers).status_code == 200
+    too_many = {f"n{i}": {"x": 0, "y": 0} for i in range(201)}
+    assert client.patch(URL, json={"positions": too_many}, headers=auth_headers).status_code == 422
+
+
+def test_positions_nan_and_infinity(client, auth_headers):
+    for bad in ("NaN", "Infinity", "-Infinity"):
+        r = _raw(client, auth_headers, '{"positions": {"a": {"x": %s, "y": 1}}}' % bad)
+        assert r.status_code == 422, bad
+    r = _raw(client, auth_headers, '{"glass_blur": NaN}')
+    assert r.status_code == 422
+    # Слишком большое число превращается в inf при разборе
+    r = _raw(client, auth_headers, '{"positions": {"a": {"x": 1e999, "y": 1}}}')
+    assert r.status_code == 422
+
+
+def test_positions_replace_and_clear(client, auth_headers):
+    client.patch(URL, json={"positions": {"a": {"x": 1, "y": 2}}}, headers=auth_headers)
+    r = client.patch(URL, json={"positions": {"b": {"x": 3, "y": 4}}}, headers=auth_headers)
+    assert r.json()["positions"] == {"b": {"x": 3.0, "y": 4.0}}
+    r = client.patch(URL, json={"positions": None}, headers=auth_headers)
+    assert r.status_code == 200
+    assert "positions" not in r.json()
+
+
+def test_me_returns_preferences(client, auth_headers):
+    assert client.get("/api/auth/me", headers=auth_headers).json()["preferences"] is None
+    client.patch(URL, json={"theme": "glass"}, headers=auth_headers)
+    assert client.get("/api/auth/me", headers=auth_headers).json()["preferences"] == {"theme": "glass"}
+
+
+def test_isolated_between_users(client, db, auth_headers):
+    client.patch(URL, json={"theme": "dark"}, headers=auth_headers)
+    other = User(
+        email="other@example.com", username="otheruser",
+        password_hash=get_password_hash("otherpassword123"), role="student", email_verified=True,
+    )
+    db.add(other)
+    db.commit()
+    token = client.post(
+        "/api/auth/login", data={"username": "other@example.com", "password": "otherpassword123"}
+    ).json()["access_token"]
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
+    assert me["preferences"] is None

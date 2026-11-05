@@ -3,10 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, status, Request
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
 from app.db_models import User
-from app.schemas import UserCreate, UserResponse, UserLogin, Token
+from app.schemas import UserCreate, UserResponse, UserLogin, Token, PreferencesUpdate
 from app.auth import (
     authenticate_user,
     get_password_hash,
@@ -200,6 +201,29 @@ async def refresh_token(refresh_token: str, db: Session = Depends(get_db)):
 async def get_current_user_info(current_user: User = Depends(get_current_user)):
     """Get current user information"""
     return current_user
+
+
+@router.patch("/me/preferences")
+async def update_preferences(
+    data: PreferencesUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Слить переданные настройки с сохранёнными; positions=null очищает позиции"""
+    prefs = dict(current_user.preferences or {})
+    for field in data.model_fields_set:
+        value = getattr(data, field)
+        if value is None:
+            # null очищает поле (для positions это сброс позиций)
+            prefs.pop(field, None)
+        elif field == "positions":
+            prefs[field] = {k: {"x": p.x, "y": p.y} for k, p in value.items()}
+        else:
+            prefs[field] = value
+    current_user.preferences = prefs
+    flag_modified(current_user, "preferences")
+    db.commit()
+    return prefs
 
 
 @router.post("/logout")

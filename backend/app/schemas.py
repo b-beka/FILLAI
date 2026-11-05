@@ -1,6 +1,8 @@
 """Pydantic schemas for API requests and responses"""
-from pydantic import AliasChoices, BaseModel, EmailStr, Field
-from typing import Optional, List
+import math
+
+from pydantic import AliasChoices, BaseModel, EmailStr, Field, field_validator
+from typing import Optional, List, Literal, Dict, Any
 from datetime import datetime
 from uuid import UUID
 
@@ -14,6 +16,34 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str = Field(..., min_length=8)
+
+
+class NodePosition(BaseModel):
+    x: float
+    y: float
+
+    @field_validator("x", "y")
+    @classmethod
+    def _finite(cls, v: float) -> float:
+        # NaN и бесконечность парсер JSON может пропустить
+        if not math.isfinite(v):
+            raise ValueError("координата должна быть конечным числом")
+        return v
+
+
+class PreferencesUpdate(BaseModel):
+    """Частичное обновление настроек: непереданные поля не меняются"""
+    theme: Optional[Literal["silver", "dark", "light", "glass"]] = None
+    glass_blur: Optional[int] = Field(None, ge=0, le=40)
+    graph_mode: Optional[Literal["free", "fixed"]] = None
+    positions: Optional[Dict[str, NodePosition]] = None
+
+    @field_validator("positions")
+    @classmethod
+    def _limit_positions(cls, v):
+        if v is not None and len(v) > 200:
+            raise ValueError("не более 200 позиций")
+        return v
 
 
 class UserLogin(BaseModel):
@@ -33,6 +63,7 @@ class UserResponse(UserBase):
     subscription_plan: str
     generations_count: int
     subscription_expires_at: Optional[datetime] = None
+    preferences: Optional[Dict[str, Any]] = None
 
     class Config:
         from_attributes = True

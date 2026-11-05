@@ -1,5 +1,5 @@
 """Database models using SQLAlchemy"""
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Text, Float, Table, Index, text
+from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Text, Float, Table, Index, text, JSON
 from sqlalchemy import Uuid
 
 
@@ -37,6 +37,9 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
     last_login = Column(DateTime(timezone=True), nullable=True)
+
+    # Настройки интерфейса (тема, размытие, режим графа, позиции узлов)
+    preferences = Column(JSON, nullable=True)
 
     # Subscription fields
     subscription_plan = Column(String(20), default='free', nullable=False)  # free, premium
