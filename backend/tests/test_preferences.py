@@ -118,3 +118,16 @@ def test_null_only_allowed_for_positions(client, auth_headers):
     for f in ("theme", "glass_blur", "graph_mode"):
         assert client.patch(URL, json={f: None}, headers=auth_headers).status_code == 422, f
     assert client.patch(URL, json={"positions": None}, headers=auth_headers).status_code == 200
+
+
+def test_stale_session_object_is_refreshed(client, db, test_user, auth_headers):
+    from sqlalchemy import update
+    client.patch(URL, json={"theme": "dark"}, headers=auth_headers)
+    db.refresh(test_user)  # объект в сессии держит старые настройки
+    assert test_user.preferences == {"theme": "dark"}
+    # Параллельная запись в обход ORM: объект в сессии не знает об изменении
+    db.execute(update(User).where(User.id == test_user.id).values(
+        preferences={"theme": "dark", "glass_blur": 7}).execution_options(synchronize_session=False))
+    assert test_user.preferences == {"theme": "dark"}
+    r = client.patch(URL, json={"graph_mode": "free"}, headers=auth_headers)
+    assert r.json() == {"theme": "dark", "glass_blur": 7, "graph_mode": "free"}

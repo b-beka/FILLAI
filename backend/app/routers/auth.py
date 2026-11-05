@@ -211,7 +211,16 @@ async def update_preferences(
 ):
     """Слить переданные настройки с сохранёнными; positions=null очищает позиции"""
     # Блокируем строку на время слияния, чтобы параллельные сохранения не затирали друг друга
-    user = db.query(User).filter(User.id == current_user.id).with_for_update().one()
+    # populate_existing обновляет объект из identity map: иначе слияние пойдёт по устаревшим данным
+    user = (
+        db.query(User)
+        .filter(User.id == current_user.id)
+        .with_for_update()
+        .populate_existing()
+        .one_or_none()
+    )
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     prefs = dict(user.preferences or {})
     for field in data.model_fields_set:
         value = getattr(data, field)
