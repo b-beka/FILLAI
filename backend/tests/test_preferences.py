@@ -92,3 +92,29 @@ def test_isolated_between_users(client, db, auth_headers):
     ).json()["access_token"]
     me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
     assert me["preferences"] is None
+
+
+def test_nested_nan_gives_422(client, auth_headers):
+    r = _raw(client, auth_headers, '{"positions": {"a": {"x": NaN}}}')
+    assert r.status_code == 422
+    r = _raw(client, auth_headers, '{"positions": [NaN]}')
+    assert r.status_code == 422
+
+
+def test_validation_error_does_not_echo_password(client):
+    r = client.post("/api/auth/register", json={
+        "email": "short@example.com", "username": "shortpw", "password": "s3cr3tX"})
+    assert r.status_code == 422
+    assert "s3cr3tX" not in r.text
+    assert isinstance(r.json()["detail"], list)
+
+
+def test_position_key_length(client, auth_headers):
+    assert client.patch(URL, json={"positions": {"k" * 128: {"x": 0, "y": 0}}}, headers=auth_headers).status_code == 200
+    assert client.patch(URL, json={"positions": {"k" * 129: {"x": 0, "y": 0}}}, headers=auth_headers).status_code == 422
+
+
+def test_null_only_allowed_for_positions(client, auth_headers):
+    for f in ("theme", "glass_blur", "graph_mode"):
+        assert client.patch(URL, json={f: None}, headers=auth_headers).status_code == 422, f
+    assert client.patch(URL, json={"positions": None}, headers=auth_headers).status_code == 200

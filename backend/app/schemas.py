@@ -1,8 +1,8 @@
 """Pydantic schemas for API requests and responses"""
 import math
 
-from pydantic import AliasChoices, BaseModel, EmailStr, Field, field_validator
-from typing import Optional, List, Literal, Dict, Any
+from pydantic import AliasChoices, BaseModel, EmailStr, Field, field_validator, model_validator, StringConstraints
+from typing import Optional, List, Literal, Dict, Any, Annotated
 from datetime import datetime
 from uuid import UUID
 
@@ -36,7 +36,15 @@ class PreferencesUpdate(BaseModel):
     theme: Optional[Literal["silver", "dark", "light", "glass"]] = None
     glass_blur: Optional[int] = Field(None, ge=0, le=40)
     graph_mode: Optional[Literal["free", "fixed"]] = None
-    positions: Optional[Dict[str, NodePosition]] = None
+    positions: Optional[Dict[Annotated[str, StringConstraints(max_length=128)], NodePosition]] = None
+
+    @model_validator(mode="after")
+    def _no_null_except_positions(self):
+        # Явный null допустим только для positions (сброс)
+        for f in ("theme", "glass_blur", "graph_mode"):
+            if f in self.model_fields_set and getattr(self, f) is None:
+                raise ValueError(f"{f} не может быть null")
+        return self
 
     @field_validator("positions")
     @classmethod

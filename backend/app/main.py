@@ -130,8 +130,8 @@ if not os.getenv("OPENAI_API_KEY", "").strip():
         "\n" + "=" * 64
     )
 
-# Ошибка валидации с NaN/Infinity во входе иначе ломает сериализацию ответа (500 вместо 422)
-import math
+# Поле input убираем целиком: NaN во вложенных значениях ломал сериализацию (500 вместо 422),
+# а ещё оно возвращало бы клиенту присланные пароли
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
@@ -139,12 +139,7 @@ from fastapi.encoders import jsonable_encoder
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_handler(_request, exc: RequestValidationError):
-    errors = []
-    for err in exc.errors():
-        err = dict(err)
-        if isinstance(err.get("input"), float) and not math.isfinite(err["input"]):
-            err["input"] = str(err["input"])
-        errors.append(err)
+    errors = [{k: v for k, v in err.items() if k != "input"} for err in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 
 

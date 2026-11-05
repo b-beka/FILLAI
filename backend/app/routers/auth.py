@@ -210,7 +210,9 @@ async def update_preferences(
     db: Session = Depends(get_db),
 ):
     """Слить переданные настройки с сохранёнными; positions=null очищает позиции"""
-    prefs = dict(current_user.preferences or {})
+    # Блокируем строку на время слияния, чтобы параллельные сохранения не затирали друг друга
+    user = db.query(User).filter(User.id == current_user.id).with_for_update().one()
+    prefs = dict(user.preferences or {})
     for field in data.model_fields_set:
         value = getattr(data, field)
         if value is None:
@@ -220,8 +222,8 @@ async def update_preferences(
             prefs[field] = {k: {"x": p.x, "y": p.y} for k, p in value.items()}
         else:
             prefs[field] = value
-    current_user.preferences = prefs
-    flag_modified(current_user, "preferences")
+    user.preferences = prefs
+    flag_modified(user, "preferences")
     db.commit()
     return prefs
 
