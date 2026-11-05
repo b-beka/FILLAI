@@ -9,7 +9,8 @@ const montserrat = Montserrat({
   variable: '--font-montserrat',
 });
 
-const THEME_SCRIPT = `try{var t=localStorage.getItem('fill-theme');if(t==='silver'||t==='dark'||t==='light')document.documentElement.dataset.theme=t}catch(e){}`;
+// Тема и размытие стекла до отрисовки. Ключ fill-theme остался от прошлой версии
+const THEME_SCRIPT = `try{var d=document.documentElement,p=JSON.parse(localStorage.getItem('fill-prefs')||'{}'),t=p.theme||localStorage.getItem('fill-theme'),b=p.glassBlur;if(['silver','dark','light','glass'].indexOf(t)>-1)d.dataset.theme=t;if(typeof b==='number'&&b>=0&&b<=40)d.style.setProperty('--glass-blur',b+'px')}catch(e){}`;
 
 export const metadata: Metadata = {
   title: 'FILL AI',

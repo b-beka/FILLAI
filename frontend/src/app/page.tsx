@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LivingGraph, ProgressRings, Stage, type GraphNode } from '@/components/Graph';
 import { Icon, UserSolid } from '@/components/Icons';
@@ -212,6 +212,16 @@ function Home() {
     edges.push(['me', 'pending']);
   }
 
+  // Луч и параллакс фона за курсором (идея из прототипа living-graph-ui): только на главной
+  const canvas = useRef<HTMLDivElement>(null);
+  const parallax = (e: PointerEvent<HTMLElement>) => {
+    const el = canvas.current;
+    if (!el || e.pointerType !== 'mouse') return;
+    const r = el.getBoundingClientRect();
+    el.style.setProperty('--px', `${((e.clientX - r.left) / r.width - 0.5) * 6}%`);
+    el.style.setProperty('--py', `${((e.clientY - r.top) / r.height - 0.5) * 6}%`);
+  };
+
   const open = (tab: string) => selected && router.push(`/course/${selected.id}?m=0&tab=${tab}`);
 
   const share = async () => {
@@ -224,7 +234,7 @@ function Home() {
   };
 
   return (
-    <>
+    <div ref={canvas} onPointerMove={parallax} className="bg-canvas absolute inset-0">
       <Stage>
         <LivingGraph
           nodes={nodes}
@@ -319,7 +329,7 @@ function Home() {
       )}
 
       <SearchBar value={topic} onChange={setTopic} onSubmit={onSubmit} disabled={!!pending && !pending.error} launched={!!flight && !arrowBack} />
-    </>
+    </div>
   );
 }
 

@@ -15,6 +15,15 @@ export interface User {
   subscription_plan: string;
   generations_count: number;
   created_at: string;
+  preferences?: RemotePrefs | null;
+}
+
+// Настройки в аккаунте (имена полей как на бэкенде); positions: null сбрасывает позиции
+export interface RemotePrefs {
+  theme?: string;
+  glass_blur?: number;
+  graph_mode?: string;
+  positions?: Record<string, { x: number; y: number }> | null;
 }
 
 export interface Lesson {
@@ -178,6 +187,8 @@ export const api = {
   register: (data: { email: string; username: string; password: string; full_name?: string }) =>
     post<User>('/api/auth/register', data),
   me: () => request<User>('/api/auth/me'),
+  updatePreferences: (patch: RemotePrefs) =>
+    request<RemotePrefs>('/api/auth/me/preferences', { method: 'PATCH', body: JSON.stringify(patch) }),
   // ai_ready: false — в backend/.env не задан OPENAI_API_KEY
   health: () => request<{ status: string; ai_ready?: boolean }>('/health'),
 
