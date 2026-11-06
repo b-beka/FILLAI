@@ -689,6 +689,22 @@ describe('rememberPositions', () => {
     expect(after).not.toHaveProperty('c-1');
     expect(after).toHaveProperty('c-2');
   });
+
+  it('ветвь больше предела остаётся целиком, старые вытесняются все', () => {
+    const moved = Object.fromEntries(Array.from({ length: POSITIONS_LIMIT + 5 }, (_, i) => [`m-${i}`, { x: i, y: i }]));
+    const after = rememberPositions({ old: { x: 0, y: 0 } }, moved);
+    expect(after).toEqual(moved);
+  });
+
+  it('порядок: свежие в конце, узел ветви со старой позицией тоже переезжает в конец', () => {
+    const after = rememberPositions({ a: { x: 0, y: 0 }, b: { x: 1, y: 1 } }, { a: { x: 5, y: 5 } });
+    expect(Object.keys(after)).toEqual(['b', 'a']);
+  });
+
+  it('невалидная ветвь не меняет карту, но исчезнувшие всё равно чистятся', () => {
+    const before = { keep: { x: 1, y: 1 }, gone: { x: 2, y: 2 } };
+    expect(rememberPositions(before, { pending: { x: 3, y: 3 } }, new Set(['keep']))).toEqual({ keep: { x: 1, y: 1 } });
+  });
 });
 
 describe('расчётная раскладка и твёрдые узлы', () => {
@@ -699,5 +715,62 @@ describe('расчётная раскладка и твёрдые узлы', () 
     const bodies = new Map<string, Body>(sized.map((s) => [s.id, { x: s.x, y: s.y, vx: 0, vy: 0 }]));
     separate(bodies, sized, new Set(), NODE_GAP, SEPARATE_ITERATIONS);
     sized.forEach((s) => expect(bodies.get(s.id)).toMatchObject({ x: s.x, y: s.y }));
+  });
+});
+
+describe('кольца уровней и твёрдые узлы', () => {
+  const skill = (id: string, percent: number, subtopics: number[] = []): Skill => ({
+    id,
+    sphere: id,
+    icon: null,
+    percent,
+    level: 'Новичок',
+    subtopics: subtopics.map((p, i) => ({ id: `${id}${i}`, label: `${id}${i}`, icon: null, percent: p, level: 'Новичок' })),
+  });
+  // Самый тяжёлый случай: на кольцах только узлы размером со сферу, центр не уступает, как в Graph.tsx
+  const staysHome = (points: (Point & { id: string })[], center: string) => {
+    const sized = points.map((p) => ({ ...p, size: p.id === 'me' ? 100 : NODE_LOOK.sphere.size }));
+    const bodies = new Map<string, Body>(sized.map((s) => [s.id, { x: s.x, y: s.y, vx: 0, vy: 0 }]));
+    separate(bodies, sized, new Set([center]), NODE_GAP, SEPARATE_ITERATIONS);
+    sized.forEach((s) => expect(Math.hypot(bodies.get(s.id)!.x - s.x, bodies.get(s.id)!.y - s.y)).toBeLessThan(1e-6));
+  };
+  const PERCENTS = [
+    [100, 60, 30, 0],
+    [100, 60],
+    [60, 30],
+    [30, 0],
+    [100, 100, 60, 60],
+    [80, 55, 80, 55, 30],
+  ];
+
+  it('шаг колец сферы вмещает узел с зазором', () => {
+    expect(LEVEL_OUTER.sphere / 4).toBeGreaterThanOrEqual(NODE_LOOK.sphere.size + NODE_GAP);
+  });
+
+  it('вид пользователя: соседи по кольцам на одном луче, дома на месте', () => {
+    const percents = [100, 60, 30, 0];
+    const tree = ring(percents.length);
+    const homes = new Map<string, Point>([['me', { x: 0, y: 0 }]]);
+    percents.forEach((_, i) => homes.set(`sp-s${i}`, { x: 100 * (i + 1), y: 0 }));
+    const data = { overall_percent: 40, skills: percents.map((p, i) => skill(`s${i}`, p)) };
+    const scene = levelScene(tree, data, 'levels', homes)!;
+    expect(new Set(scene.entries.slice(1).map((e) => Math.round(Math.atan2(e.y, e.x) * 1e6)))).toEqual(new Set([0]));
+    staysHome(scene.entries, scene.center);
+  });
+
+  it('вид сферы: соседи по кольцам на одном луче, дома на месте', () => {
+    const items = [100, 60, 30, 0].map((percent, i) => ({ id: `c-${i}`, percent, angle: 1 }));
+    const at = { x: 200, y: -100 };
+    const points = ringPoints(items, at, 0, LEVEL_OUTER.sphere);
+    staysHome([{ id: 'sp-a', ...at }, ...items.map((it) => ({ id: it.id, ...points.get(it.id)! }))], 'sp-a');
+  });
+
+  it.each(PERCENTS)('вид сферы с настоящей сценой, проценты %j', (...percents) => {
+    for (let n = 2; n <= 12; n++) {
+      const list = Array.from({ length: n }, (_, i) => percents[i % percents.length]);
+      const tree = [sphere('a', list.map((_, i) => sub(`a${i}`, 1)))];
+      const scene = levelScene(tree, { overall_percent: 40, skills: [skill('a', 50, list)] }, { sphere: 'a' }, radialLayout(tree).positions)!;
+      staysHome(scene.entries, scene.center);
+    }
   });
 });

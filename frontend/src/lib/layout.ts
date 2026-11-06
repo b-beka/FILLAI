@@ -1,5 +1,5 @@
 import type { Skill, Skills } from './api';
-import type { Point } from './physics';
+import { NODE_GAP, type Point } from './physics';
 import type { GraphMode, Positions } from './preferences';
 import type { SphereGroup, SubtopicGroup } from './tree';
 
@@ -150,9 +150,13 @@ export function rememberPosition(positions: Positions, id: string, p: Point, liv
   return Object.fromEntries([...kept.slice(Math.max(0, kept.length - POSITIONS_LIMIT + 1)), [id, { x: p.x, y: p.y }]]);
 }
 
-// То же для нескольких узлов разом: ветвь сохраняется одним обновлением
+// То же для нескольких узлов разом: ветвь сохраняется одним обновлением и целиком, вытесняются только старые
 export function rememberPositions(positions: Positions, moved: Positions, live?: ReadonlySet<string>): Positions {
-  return Object.entries(moved).reduce((next, [id, p]) => rememberPosition(next, id, p, live), positions);
+  const fresh = Object.entries(moved).filter(([id, p]) => id !== 'pending' && isPoint(p));
+  const ids = new Set(fresh.map(([id]) => id));
+  const kept = Object.entries(positions).filter(([key]) => !ids.has(key) && (!live || live.has(key)));
+  const room = Math.max(0, POSITIONS_LIMIT - fresh.length);
+  return Object.fromEntries([...kept.slice(Math.max(0, kept.length - room)), ...fresh.map(([id, p]): [string, Point] => [id, { x: p.x, y: p.y }])]);
 }
 
 // Вся ветвь узла по направленным рёбрам от центра, без него самого. Уже посещённые не обходятся: циклы безопасны
@@ -215,7 +219,9 @@ export function fitView(points: Point[], area: Area, margin = FIT_MARGIN, minK =
 // Кольца уровней. Одно правило на двух масштабах: вокруг пользователя сферы, вокруг сферы подтемы.
 // outer — радиус дальнего кольца, кольца на равном шаге; 0–24 дальнее, 75–100 ближнее
 const RINGS = 4;
-export const LEVEL_OUTER = { user: 480, sphere: 400 } as const; // шаг не меньше центрального узла с подписью
+// Шаг не меньше центрального узла с подписью и вмещает узел с зазором: соседние кольца на одном луче не налагаются,
+// и separate не сдвигает узлы с их колец. У пользователя шаг 120: центр 100 и сфера 80 требуют 118
+export const LEVEL_OUTER = { user: 480, sphere: RINGS * (NODE_LOOK.sphere.size + NODE_GAP) } as const;
 export const LEVEL_LABEL = 190; // предел ширины подписи на кольце: длинное имя сферы с процентом
 export const MIN_RING_CHORD = LEVEL_LABEL; // соседи на кольце стоят не ближе ширины подписи
 const CAMERA_MAX_K = 2.5;
