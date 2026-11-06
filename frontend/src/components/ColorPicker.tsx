@@ -176,6 +176,15 @@ export default function ColorPicker({
     });
   };
   useLayoutEffect(place, [at.x, at.y]);
+  // Панель растёт (градиент, вторая строка образцов): после роста снова прижимаем к краю экрана
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => place());
+    ro.observe(el);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [at.x, at.y]);
 
   useEffect(() => {
     box.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
@@ -259,7 +268,14 @@ export default function ColorPicker({
   const submitHex = () => {
     const v = hex.trim();
     if (/^#?[0-9a-f]{6}$/i.test(v)) {
-      setColour(hexToHsv(v.startsWith('#') ? v : `#${v}`), true);
+      const full = (v.startsWith('#') ? v : `#${v}`).toLowerCase();
+      // Тот же цвет: перевод через HSV мог бы сдвинуть значение на единицу и сохранить «новый» цвет. Дописываем только набранное
+      if (full === hexOf(stRef.current).toLowerCase()) {
+        setHex(full);
+        saveRef.current();
+        return;
+      }
+      setColour(hexToHsv(full), true);
     } else setHex(hexOf(stRef.current)); // неверное значение: возвращаем прежнее
   };
   const typeHex = (value: string) => {

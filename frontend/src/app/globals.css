@@ -374,6 +374,11 @@ body {
   .search input {
     font-size: 16px !important;
   }
+  /* Меньше 16px Safari на iPhone приближает страницу при фокусе в поле */
+  .confirm-input,
+  .cp-hex {
+    font-size: 16px;
+  }
 }
 
 /* Кольца уровней появляются и гаснут, а между масштабами переезжают. Только opacity и transform */

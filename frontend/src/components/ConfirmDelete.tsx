@@ -118,7 +118,7 @@ export default function ConfirmDelete({ target, returnFocus, onCancel, onConfirm
             )}
           </>
         )}
-        <p style={{ marginTop: 12 }}>Это нельзя отменить.</p>
+        <p style={{ marginTop: 12 }}>Это нельзя отменить. Курс исчезнет и у тех, кто на него записан.</p>
 
         {sphere && (
           <label style={{ display: 'block', marginTop: 14 }}>
@@ -136,7 +136,7 @@ export default function ConfirmDelete({ target, returnFocus, onCancel, onConfirm
               disabled={busy}
               autoComplete="off"
               spellCheck={false}
-              className="w-full"
+              className="w-full confirm-input"
               style={{ padding: '10px 12px', borderRadius: 10, border: '1px solid rgb(var(--line))', background: 'transparent', color: 'inherit' }}
             />
           </label>
