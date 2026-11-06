@@ -211,3 +211,8 @@ def test_invalid_color_not_echoed(client, auth_headers):
     r = client.patch(URL, json={"node_styles": {"a": {"type": "solid", "color": "url(secret)"}}}, headers=auth_headers)
     assert r.status_code == 422
     assert "url(secret)" not in r.text
+
+
+def test_color_with_trailing_newline_rejected(client, auth_headers):
+    r = client.patch(URL, json={"node_styles": {"a": {"type": "solid", "color": "#aabbcc\n"}}}, headers=auth_headers)
+    assert r.status_code == 422

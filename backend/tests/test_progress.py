@@ -3,7 +3,7 @@ import pytest
 from fastapi import status
 
 
-def test_complete_lesson(client, auth_headers, db, test_user):
+def test_complete_lesson(client, auth_headers, db, test_user, other_user):
     """Test marking a lesson as completed"""
     from app.db_models import Course, CourseModule, Lesson, Category, Enrollment
     import uuid
@@ -18,7 +18,7 @@ def test_complete_lesson(client, auth_headers, db, test_user):
         title="Test Course",
         description="Test",
         category_id=category.id,
-        created_by=uuid.uuid4(),
+        created_by=other_user.id,
         is_public=True
     )
     db.add(course)
@@ -63,7 +63,7 @@ def test_complete_lesson(client, auth_headers, db, test_user):
     assert "progress" in data
 
 
-def test_get_course_progress(client, auth_headers, db, test_user):
+def test_get_course_progress(client, auth_headers, db, test_user, other_user):
     """Test getting course progress"""
     from app.db_models import Course, CourseModule, Lesson, Category, Enrollment
     import uuid
@@ -77,7 +77,7 @@ def test_get_course_progress(client, auth_headers, db, test_user):
         title="Test Course",
         description="Test",
         category_id=category.id,
-        created_by=uuid.uuid4(),
+        created_by=other_user.id,
         is_public=True
     )
     db.add(course)

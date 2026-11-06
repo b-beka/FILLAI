@@ -38,8 +38,7 @@ def delete_category_courses(
     )
     try:
         for course in courses:
-            # Зависимые записи уходят каскадом ORM; запись о прохождении убираем явно, как в delete_course
-            db.query(Enrollment).filter(Enrollment.course_id == course.id).delete()
+            # Зависимые записи (записи на курс, прогресс) уходят каскадом ORM
             db.delete(course)
         db.commit()
     except Exception:
@@ -62,9 +61,7 @@ def delete_course(
     if course.created_by != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to delete this course")
     
-    # Delete associated enrollment first (cascade usually handles this but explicit is safer)
-    db.query(Enrollment).filter(Enrollment.course_id == course_id).delete()
-    
+    # Записи на курс и прогресс удаляет каскад ORM; массовый delete() его обходит и ломает FK в Postgres
     db.delete(course)
     db.commit()
     return None

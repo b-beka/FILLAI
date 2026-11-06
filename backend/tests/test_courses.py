@@ -18,7 +18,7 @@ def test_get_course_not_found(client):
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-def test_enroll_course(client, auth_headers, db):
+def test_enroll_course(client, auth_headers, db, other_user):
     """Test enrolling in a course"""
     from app.db_models import Course, Category
     import uuid
@@ -33,7 +33,7 @@ def test_enroll_course(client, auth_headers, db):
         title="Test Course",
         description="Test Description",
         category_id=category.id,
-        created_by=uuid.uuid4(),  # Different user
+        created_by=other_user.id,  # Different user
         is_public=True
     )
     db.add(course)
@@ -48,7 +48,7 @@ def test_enroll_course(client, auth_headers, db):
     assert "message" in response.json()
 
 
-def test_enroll_course_unauthorized(client, db):
+def test_enroll_course_unauthorized(client, db, other_user):
     """Test enrolling without authentication"""
     from app.db_models import Course, Category
     import uuid
@@ -62,7 +62,7 @@ def test_enroll_course_unauthorized(client, db):
         title="Test Course",
         description="Test Description",
         category_id=category.id,
-        created_by=uuid.uuid4(),
+        created_by=other_user.id,
         is_public=True
     )
     db.add(course)

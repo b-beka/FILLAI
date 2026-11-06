@@ -86,3 +86,73 @@ def test_route_not_shadowed_by_course_id(client, db, test_user, auth_headers):
     # Обычное удаление курса работает как раньше
     c = _course(db, test_user, sphere)
     assert client.delete(f"/api/courses/{c.id}", headers=auth_headers).status_code == 204
+
+
+def _enroll_with_progress(db, user, course):
+    from app.db_models import CourseModule, Lesson, StudentProgress
+    m = CourseModule(id=uuid.uuid4(), course_id=course.id, title="M", order=0)
+    db.add(m)
+    db.commit()
+    l = Lesson(id=uuid.uuid4(), module_id=m.id, title="L", order=0)
+    db.add(l)
+    db.commit()
+    e = Enrollment(user_id=user.id, course_id=course.id)
+    db.add(e)
+    db.commit()
+    db.add(StudentProgress(enrollment_id=e.id, lesson_id=l.id))
+    db.commit()
+
+
+def test_delete_course_with_progress_and_foreign_enrollment(client, db, test_user, auth_headers):
+    from app.db_models import StudentProgress
+    other = _other_user(db)
+    sphere = _cat(db, "Языки")
+    c = _course(db, test_user, sphere)
+    _enroll_with_progress(db, test_user, c)
+    _enroll_with_progress(db, other, c)
+    assert client.delete(f"/api/courses/{c.id}", headers=auth_headers).status_code == 204
+    assert db.query(Course).count() == 0
+    assert db.query(Enrollment).count() == 0
+    assert db.query(StudentProgress).count() == 0
+
+
+def test_delete_sphere_with_progress_and_foreign_enrollment(client, db, test_user, auth_headers):
+    from app.db_models import StudentProgress
+    other = _other_user(db)
+    sphere = _cat(db, "Языки")
+    sub = _cat(db, "Английский", sphere)
+    c1 = _course(db, test_user, sub)
+    c2 = _course(db, test_user, sphere)
+    for c in (c1, c2):
+        _enroll_with_progress(db, test_user, c)
+        _enroll_with_progress(db, other, c)
+    r = client.delete(URL + str(sphere.id), headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json() == {"deleted": 2}
+    assert db.query(Enrollment).count() == 0
+    assert db.query(StudentProgress).count() == 0
+
+
+def test_midway_failure_rolls_back(client, db, test_user, auth_headers, monkeypatch):
+    from sqlalchemy.orm import Session
+    sphere = _cat(db, "Языки")
+    _course(db, test_user, sphere, "A")
+    _course(db, test_user, sphere, "B")
+    real = Session.delete
+    calls = {"n": 0}
+
+    def flaky(self, obj):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("boom")
+        return real(self, obj)
+
+    monkeypatch.setattr(Session, "delete", flaky)
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app, raise_server_exceptions=False) as c2:
+        r = c2.delete(URL + str(sphere.id), headers=auth_headers)
+    assert r.status_code == 500
+    monkeypatch.undo()
+    db.expire_all()
+    assert db.query(Course).count() == 2

@@ -31,6 +31,12 @@ def _unicode_lower(dbapi_connection, _record):
     dbapi_connection.create_function("lower", 1, lambda v: v.lower() if isinstance(v, str) else v, deterministic=True)
 
 
+@event.listens_for(engine, "connect")
+def _foreign_keys_on(dbapi_connection, _record):
+    # SQLite по умолчанию не проверяет внешние ключи; включаем, чтобы падать так же, как Postgres
+    dbapi_connection.execute("PRAGMA foreign_keys=ON")
+
+
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
@@ -88,3 +94,19 @@ def auth_headers(client, test_user):
     token = response.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
+
+
+@pytest.fixture
+def other_user(db):
+    """Другой пользователь: автор курсов (внешние ключи в тестах включены)"""
+    user = User(
+        email="author@example.com",
+        username="authoruser",
+        password_hash=get_password_hash("authorpassword123"),
+        role="student",
+        email_verified=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
