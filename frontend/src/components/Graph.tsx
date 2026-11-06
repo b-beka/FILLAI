@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icons';
-import { cameraFor, edgePath, fitView, ringBands, shouldKeepFit, type Area, type LevelView, type View } from '@/lib/layout';
+import { cameraFor, descendants, edgePath, fitView, ringBands, shouldKeepFit, type Area, type LevelView, type View } from '@/lib/layout';
 import { SPRING } from '@/lib/flightPath';
-import { kickAway, stepPhysics, type Body, type Point } from '@/lib/physics';
+import { kickAway, moveHeld, NODE_GAP, pushedBy, separate, SEPARATE_ITERATIONS, stepPhysics, type Body, type Point } from '@/lib/physics';
 import { STAGE, u } from '@/lib/units';
 
 export type { Point };
@@ -65,7 +65,7 @@ export function LivingGraph({
   radius = 0,
   avoid,
   underlay,
-  onNodeMoved,
+  onNodesMoved,
   view: mode = 'graph',
   ringOuter = 0,
   onExitView,
@@ -79,9 +79,9 @@ export function LivingGraph({
   avoid?: string;
   // Под графом в мировых координатах (кольца прогресса), получает живые позиции
   underlay?: (pos: (id: string) => Point | undefined) => ReactNode;
-  // Узел перетащили и отпустили. Хозяин графа делает эту точку новым домом, и узел остаётся на месте.
-  // Без обработчика отпущенный узел возвращается домой
-  onNodeMoved?: (id: string, p: Point) => void;
+  // Узел перетащили и отпустили. moved: он, его ветвь и узлы, которым ветвь заняла дом, уже после разведения.
+  // Хозяин графа делает эти точки новыми домами, и всё остаётся на месте. Без обработчика ветвь возвращается домой
+  onNodesMoved?: (moved: Record<string, Point>) => void;
   // Режим уровней: центр колец — me или сфера, камера наезжает на него, узлы не таскаются.
   // Дома на кольцах задаёт хозяин графа через x, y узлов, сохранённый вид возвращается при выходе
   view?: 'graph' | LevelView;
@@ -93,9 +93,11 @@ export function LivingGraph({
   const layer = useRef<HTMLDivElement>(null);
   const bodies = useRef(new Map<string, Body>());
   const alpha = useRef(1);
+  const unresolved = useRef(true); // узлы могли наложиться: остывшая симуляция сделает один проход разведения
   const view = useRef<View>({ k: 1, x: 0, y: 0 });
   const fitted = useRef(true); // вид сам вписывается: человек не менял зум и сдвиг и не расставлял узлы
-  const drag = useRef<{ id: string; start: Point; moved: boolean } | null>(null);
+  // grab: от указателя до центра узла, узел не прыгает к курсору. held: узел со всей ветвью, едут как одно целое
+  const drag = useRef<{ id: string; start: Point; moved: boolean; grab: Point; held: string[] } | null>(null);
   const pan = useRef<{ start: Point; from: View } | null>(null);
   const suppressClick = useRef<string | null>(null);
   const savedView = useRef<View | null>(null); // вид до входа в уровни: вернётся при выходе, fitted они не трогают
@@ -107,19 +109,22 @@ export function LivingGraph({
   const nodesRef = useRef(nodes);
   const edgesRef = useRef(edges);
   const avoidRef = useRef(avoid);
-  const onNodeMovedRef = useRef(onNodeMoved);
+  const onNodesMovedRef = useRef(onNodesMoved);
   // Новая домашняя точка будит симуляцию: узел плывёт на место, а не прыгает
   if (nodes !== nodesRef.current) {
     const homes = new Map(nodesRef.current.map((n) => [n.id, n]));
     for (const n of nodes) {
       const home = homes.get(n.id);
-      if (home && (home.x !== n.x || home.y !== n.y)) alpha.current = Math.max(alpha.current, 0.6);
+      if (!home) continue;
+      const moved = home.x !== n.x || home.y !== n.y;
+      if (moved) alpha.current = Math.max(alpha.current, 0.6);
+      if (moved || home.size !== n.size || !home.faded !== !n.faded) unresolved.current = true;
     }
   }
   nodesRef.current = nodes;
   edgesRef.current = edges;
   avoidRef.current = avoid;
-  onNodeMovedRef.current = onNodeMoved;
+  onNodesMovedRef.current = onNodesMoved;
 
   // Центр колец — дом узла, а не живое тело: кольца и камера не дрожат вместе с симуляцией
   const centerId = mode === 'graph' ? null : mode === 'levels' ? 'me' : `sp-${mode.sphere}`;
@@ -127,6 +132,8 @@ export function LivingGraph({
   const level: Level | null = centerNode ? { center: { x: centerNode.x, y: centerNode.y }, outer: ringOuter } : null;
   const levelRef = useRef(level);
   levelRef.current = level;
+  const centerRef = useRef(centerId); // центр колец не уступает соседям: кольца стоят вокруг него
+  centerRef.current = level ? centerId : null;
   if (level) rings.current = level;
   // Кольца переезжают только между масштабами: при появлении они сразу на месте
   const ringsMove = ringsShown.current && !!level;
@@ -138,6 +145,7 @@ export function LivingGraph({
       const at = n.from ?? n;
       bodies.current.set(n.id, { x: at.x, y: at.y, vx: 0, vy: 0 });
       alpha.current = Math.max(alpha.current, 0.6);
+      unresolved.current = true;
     }
   }
   // Исчезнувшие узлы (например, pending после генерации) убираем: иначе второй курс
@@ -169,9 +177,8 @@ export function LivingGraph({
         const b = bodies.current.get(d.id);
         if (b && d.moved) {
           const w = toWorld(p);
-          b.x = w.x;
-          b.y = w.y;
-          b.vx = b.vy = 0;
+          const solid = nodesRef.current.filter((n) => !n.faded);
+          moveHeld(bodies.current, solid, d.held, { x: w.x + d.grab.x - b.x, y: w.y + d.grab.y - b.y }, NODE_GAP);
           alpha.current = Math.max(alpha.current, 0.3);
         }
       } else if (pan.current) {
@@ -184,17 +191,29 @@ export function LivingGraph({
       }
     };
     const onUp = () => {
-      const dropped = drag.current?.moved ? drag.current.id : null;
+      const dropped = drag.current?.moved ? drag.current : null;
       drag.current = null;
       pan.current = null;
       layer.current?.classList.remove('cursor-grabbing');
       if (!dropped) return;
-      suppressClick.current = dropped;
-      const stays = !!onNodeMovedRef.current;
-      fitted.current = shouldKeepFit(fitted.current, stays);
-      const b = bodies.current.get(dropped);
-      // Только при отпускании: дом меняется один раз, а не на каждое движение
-      if (b) onNodeMovedRef.current?.(dropped, { x: b.x, y: b.y });
+      suppressClick.current = dropped.id;
+      // Кольца открылись, пока узел был в руке: на них дома другие, такие точки сохранять нельзя
+      const save = levelRef.current ? undefined : onNodesMovedRef.current;
+      fitted.current = shouldKeepFit(fitted.current, !!save);
+      if (!save) return;
+      // Только при отпускании: дома меняются один раз, а не на каждое движение. Вытесненным домом становится точка,
+      // куда их подвинули: иначе пружина вечно прижимала бы их к занявшей дом ветви
+      const solid = nodesRef.current.filter((n) => !n.faded);
+      const held = new Set(dropped.held);
+      separate(bodies.current, solid, held, NODE_GAP, SEPARATE_ITERATIONS);
+      const moved: Record<string, Point> = {};
+      for (const id of [...dropped.held, ...pushedBy(bodies.current, solid, held, NODE_GAP)]) {
+        const b = bodies.current.get(id);
+        if (!b) continue;
+        b.vx = b.vy = 0;
+        moved[id] = { x: b.x, y: b.y };
+      }
+      save(moved);
     };
     // Видимая часть сцены в px макета относительно центра пользователя: холст обрезает сцену,
     // а строка поиска закрывает низ
@@ -245,16 +264,24 @@ export function LivingGraph({
       const a = alpha.current;
       // Погасшие не толкают видимых, а при выходе плывут домой оттуда, где стояли
       const list = nodesRef.current.filter((n) => !n.faded);
-      const pinned = drag.current?.moved ? drag.current.id : null;
+      const held = new Set(drag.current?.moved ? drag.current.held : []);
       if (still) {
         // Без анимации: узлы сразу дома, таскать можно, но отпущенный узел встаёт на место без полёта
         for (const n of list) {
           const b = bodies.current.get(n.id);
-          if (b && n.id !== pinned) Object.assign(b, { x: n.x, y: n.y, vx: 0, vy: 0 });
+          if (b && !held.has(n.id)) Object.assign(b, { x: n.x, y: n.y, vx: 0, vy: 0 });
         }
       } else if (a > ALPHA_MIN) {
-        stepPhysics(bodies.current, list, edgesRef.current, a, pinned);
+        stepPhysics(bodies.current, list, edgesRef.current, a, held);
         alpha.current = drag.current ? Math.max(a, 0.3) : a * ALPHA_DECAY;
+      }
+      // Спит вместе с симуляцией: тела стоят, и наложиться им неоткуда, пока их снова не разбудят
+      if (still || a > ALPHA_MIN || unresolved.current) {
+        // me слегка тянут связи, и узел в руке, стоящий на месте, он мог бы наехать: separate такую пару пропускает
+        if (held.size) moveHeld(bodies.current, list, Array.from(held), { x: 0, y: 0 }, NODE_GAP);
+        if (centerRef.current) held.add(centerRef.current);
+        separate(bodies.current, list, held, NODE_GAP, SEPARATE_ITERATIONS);
+        unresolved.current = false;
       }
       const lv = levelRef.current;
       if (lv && !savedView.current) savedView.current = { ...view.current };
@@ -337,7 +364,12 @@ export function LivingGraph({
     e.stopPropagation();
     if (level) return;
     const p = toStage(e.clientX, e.clientY);
-    if (p) drag.current = { id, start: p, moved: false };
+    const b = bodies.current.get(id);
+    if (!p || !b) return;
+    const w = toWorld(p);
+    // Пользователь двигает только себя: сферы вокруг него не его ветвь
+    const held = id === 'me' ? [id] : [id, ...descendants(id, edges)];
+    drag.current = { id, start: p, moved: false, grab: { x: b.x - w.x, y: b.y - w.y }, held };
   };
   const startPan = (e: React.PointerEvent) => {
     if (e.button !== 0) return;

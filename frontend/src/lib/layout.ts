@@ -150,6 +150,25 @@ export function rememberPosition(positions: Positions, id: string, p: Point, liv
   return Object.fromEntries([...kept.slice(Math.max(0, kept.length - POSITIONS_LIMIT + 1)), [id, { x: p.x, y: p.y }]]);
 }
 
+// То же для нескольких узлов разом: ветвь сохраняется одним обновлением
+export function rememberPositions(positions: Positions, moved: Positions, live?: ReadonlySet<string>): Positions {
+  return Object.entries(moved).reduce((next, [id, p]) => rememberPosition(next, id, p, live), positions);
+}
+
+// Вся ветвь узла по направленным рёбрам от центра, без него самого. Уже посещённые не обходятся: циклы безопасны
+export function descendants(id: string, edges: readonly (readonly [string, string])[]) {
+  const seen = new Set([id]);
+  const queue = [id];
+  for (let i = 0; i < queue.length; i++) {
+    for (const [from, to] of edges) {
+      if (from !== queue[i] || seen.has(to)) continue;
+      seen.add(to);
+      queue.push(to);
+    }
+  }
+  return queue.slice(1);
+}
+
 // Брошенный узел остался на месте: вид замирает, иначе весь граф уехал бы из-под руки.
 // Вписывание вернётся только по кнопке «Вернуть вид»
 export const shouldKeepFit = (fitted: boolean, nodeStays: boolean) => fitted && !nodeStays;

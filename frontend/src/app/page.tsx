@@ -12,7 +12,7 @@ import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
 import { TopicIcon } from '@/lib/topicIcons';
-import { homePoints, isNested, LEVEL_LABEL, levelScene, NODE_LOOK, radialLayout, rememberPosition, type LevelEntry } from '@/lib/layout';
+import { homePoints, isNested, LEVEL_LABEL, levelScene, NODE_LOOK, radialLayout, rememberPositions, type LevelEntry } from '@/lib/layout';
 import { usePreferences } from '@/lib/preferences';
 import { buildTree, type SphereGroup } from '@/lib/tree';
 import { u } from '@/lib/units';
@@ -211,10 +211,11 @@ function Home() {
   ];
   const edges: [string, string][] = [];
 
-  // Свободный режим: отпущенный узел остаётся на месте. В фиксированном обработчика нет, узел возвращается
+  // Свободный режим: отпущенная ветвь и вытесненные ею узлы остаются на месте, всё одним обновлением.
+  // В фиксированном обработчика нет, ветвь возвращается.
   // Пока курсы не загружены, пустой граф не значит, что узлы исчезли: чистим только по полному списку
-  const keepPosition = (id: string, p: Point) => {
-    positions.current = rememberPosition(positions.current, id, p, loaded ? new Set(nodes.map((n) => n.id)) : undefined);
+  const keepPositions = (moved: Record<string, Point>) => {
+    positions.current = rememberPositions(positions.current, moved, loaded ? new Set(nodes.map((n) => n.id)) : undefined);
     update({ positions: positions.current });
   };
 
@@ -361,7 +362,7 @@ function Home() {
           view={scene && levels !== 'graph' ? levels : 'graph'}
           ringOuter={scene?.outer}
           onExitView={backFromLevels}
-          onNodeMoved={prefs.graphMode === 'free' ? keepPosition : undefined}
+          onNodesMoved={prefs.graphMode === 'free' ? keepPositions : undefined}
           underlay={(pos) => selected && showProgress && <ProgressRings percent={progress ?? 0} center={pos('me')} />}
         >
           {(pos, recoil) => {

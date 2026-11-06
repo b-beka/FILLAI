@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Course, Skill } from './api';
 import {
   cameraFor,
+  descendants,
   edgePath,
   fitView,
   homePoints,
@@ -9,16 +10,18 @@ import {
   LEVEL_OUTER,
   levelScene,
   MIN_RING_CHORD,
+  NODE_LOOK,
   POSITIONS_LIMIT,
   radialLayout,
   rememberPosition,
+  rememberPositions,
   ringBands,
   ringOuter,
   ringPoints,
   ringRadius,
   shouldKeepFit,
 } from './layout';
-import type { Point } from './physics';
+import { NODE_GAP, separate, SEPARATE_ITERATIONS, type Body, type Point } from './physics';
 import type { SphereGroup, SubtopicGroup } from './tree';
 
 const course = (id: string) => ({ id, title: id, created_by: 'u', created_at: '', views: 0 }) as Course;
@@ -625,5 +628,76 @@ describe('levelScene', () => {
     const points = new Map(scene.entries.map((e) => [e.id, { x: e.x, y: e.y }]));
     expect(minDistance(points)).toBeGreaterThanOrEqual(MIN_RING_CHORD - 0.01);
     expect(scene.outer).toBeGreaterThan(LEVEL_OUTER.sphere);
+  });
+});
+
+describe('descendants', () => {
+  const EDGES: [string, string][] = [
+    ['me', 'sp-a'],
+    ['me', 'sp-b'],
+    ['sp-a', 'st-1'],
+    ['sp-a', 'c-1'],
+    ['st-1', 'c-2'],
+    ['st-1', 'c-3'],
+    ['sp-b', 'c-4'],
+  ];
+
+  it('возвращает всю ветвь до самых листьев', () => {
+    expect(descendants('sp-a', EDGES).sort()).toEqual(['c-1', 'c-2', 'c-3', 'st-1']);
+  });
+
+  it('не включает сам узел, родителя и соседей', () => {
+    const branch = descendants('st-1', EDGES);
+    expect(branch.sort()).toEqual(['c-2', 'c-3']);
+    ['st-1', 'sp-a', 'me', 'c-1', 'sp-b', 'c-4'].forEach((id) => expect(branch).not.toContain(id));
+  });
+
+  it('у листа и неизвестного узла ветви нет', () => {
+    expect(descendants('c-4', EDGES)).toEqual([]);
+    expect(descendants('ghost', EDGES)).toEqual([]);
+  });
+
+  it('устойчив к циклам и повторным рёбрам', () => {
+    const cycle: [string, string][] = [
+      ['a', 'b'],
+      ['b', 'c'],
+      ['c', 'a'],
+      ['b', 'c'],
+      ['a', 'a'],
+    ];
+    expect(descendants('a', cycle).sort()).toEqual(['b', 'c']);
+  });
+});
+
+describe('rememberPositions', () => {
+  it('сохраняет всю ветвь одним обновлением и оставляет остальные позиции', () => {
+    const after = rememberPositions({ me: { x: 1, y: 1 } }, { a: { x: 2, y: 2 }, b: { x: 3, y: 3 } });
+    expect(after).toEqual({ me: { x: 1, y: 1 }, a: { x: 2, y: 2 }, b: { x: 3, y: 3 } });
+  });
+
+  it('pending и нечисловые точки не попадают, исчезнувшие узлы чистятся', () => {
+    const after = rememberPositions({ gone: { x: 1, y: 1 } }, { pending: { x: 2, y: 2 }, a: { x: NaN, y: 0 }, b: { x: 3, y: 3 } }, new Set(['b']));
+    expect(after).toEqual({ b: { x: 3, y: 3 } });
+  });
+
+  it('держит предел позиций: вытесняются самые старые', () => {
+    const full = Object.fromEntries(Array.from({ length: POSITIONS_LIMIT }, (_, i) => [`c-${i}`, { x: i, y: i }]));
+    const after = rememberPositions(full, { p: { x: 0, y: 0 }, q: { x: 1, y: 1 } });
+    expect(Object.keys(after)).toHaveLength(POSITIONS_LIMIT);
+    expect(after).toHaveProperty('q');
+    expect(after).not.toHaveProperty('c-0');
+    expect(after).not.toHaveProperty('c-1');
+    expect(after).toHaveProperty('c-2');
+  });
+});
+
+describe('расчётная раскладка и твёрдые узлы', () => {
+  it.each([1, 2, 5, 9, 14])('%i сфер: разведение не сдвигает дома', (n) => {
+    const tree = ring(n, 3);
+    const { positions } = radialLayout(tree);
+    const sized = Array.from(positions, ([id, p]) => ({ id, ...p, size: id === 'me' ? 100 : NODE_LOOK.sphere.size }));
+    const bodies = new Map<string, Body>(sized.map((s) => [s.id, { x: s.x, y: s.y, vx: 0, vy: 0 }]));
+    separate(bodies, sized, new Set(), NODE_GAP, SEPARATE_ITERATIONS);
+    sized.forEach((s) => expect(bodies.get(s.id)).toMatchObject({ x: s.x, y: s.y }));
   });
 });
