@@ -15,6 +15,39 @@ security = HTTPBearer(auto_error=False)
 
 router = APIRouter(prefix="/api/courses", tags=["courses"])
 
+@router.delete("/category/{category_id}")
+def delete_category_courses(
+    category_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Удалить курсы текущего пользователя в категории и её подтемах; сами категории остаются"""
+    # Маршрут объявлен выше /{course_id}, чтобы тот его не перехватывал
+    category = db.query(Category).filter(Category.id == category_id).first()
+    if not category:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Category not found")
+
+    # Дерево глубиной 2: сама категория и прямые дочерние
+    ids = [category.id] + [
+        row[0] for row in db.query(Category.id).filter(Category.parent_id == category.id).all()
+    ]
+    courses = (
+        db.query(Course)
+        .filter(Course.category_id.in_(ids), Course.created_by == current_user.id)
+        .all()
+    )
+    try:
+        for course in courses:
+            # Зависимые записи уходят каскадом ORM; запись о прохождении убираем явно, как в delete_course
+            db.query(Enrollment).filter(Enrollment.course_id == course.id).delete()
+            db.delete(course)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"deleted": len(courses)}
+
+
 @router.delete("/{course_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_course(
     course_id: UUID,

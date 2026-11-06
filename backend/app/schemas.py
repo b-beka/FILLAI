@@ -2,7 +2,7 @@
 import math
 
 from pydantic import AliasChoices, BaseModel, EmailStr, Field, field_validator, model_validator, StringConstraints
-from typing import Optional, List, Literal, Dict, Any, Annotated
+from typing import Optional, List, Literal, Dict, Any, Annotated, Union
 from datetime import datetime
 from uuid import UUID
 
@@ -31,16 +31,45 @@ class NodePosition(BaseModel):
         return v
 
 
+# Цвет строго #rrggbb: произвольная строка попала бы в CSS на клиенте
+HexColor = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$")]
+
+
+class SolidStyle(BaseModel):
+    type: Literal["solid"]
+    color: HexColor
+
+
+class GradientStyle(BaseModel):
+    type: Literal["gradient"]
+    from_: HexColor = Field(..., alias="from")
+    to: HexColor
+    angle: float = Field(..., ge=0, le=360)
+
+    model_config = {"populate_by_name": True}
+
+    @field_validator("angle")
+    @classmethod
+    def _finite_angle(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError("угол должен быть конечным числом")
+        return v
+
+
+NodeStyle = Annotated[Union[SolidStyle, GradientStyle], Field(discriminator="type")]
+
+
 class PreferencesUpdate(BaseModel):
     """Частичное обновление настроек: непереданные поля не меняются"""
     theme: Optional[Literal["silver", "dark", "light", "glass"]] = None
     glass_blur: Optional[int] = Field(None, ge=0, le=40)
     graph_mode: Optional[Literal["free", "fixed"]] = None
     positions: Optional[Dict[Annotated[str, StringConstraints(max_length=128)], NodePosition]] = None
+    node_styles: Optional[Dict[Annotated[str, StringConstraints(max_length=128)], NodeStyle]] = None
 
     @model_validator(mode="after")
     def _no_null_except_positions(self):
-        # Явный null допустим только для positions (сброс)
+        # Явный null допустим только для positions и node_styles (сброс)
         for f in ("theme", "glass_blur", "graph_mode"):
             if f in self.model_fields_set and getattr(self, f) is None:
                 raise ValueError(f"{f} не может быть null")
@@ -51,6 +80,13 @@ class PreferencesUpdate(BaseModel):
     def _limit_positions(cls, v):
         if v is not None and len(v) > 200:
             raise ValueError("не более 200 позиций")
+        return v
+
+    @field_validator("node_styles")
+    @classmethod
+    def _limit_node_styles(cls, v):
+        if v is not None and len(v) > 200:
+            raise ValueError("не более 200 стилей")
         return v
 
 

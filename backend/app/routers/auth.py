@@ -209,7 +209,7 @@ async def update_preferences(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Слить переданные настройки с сохранёнными; positions=null очищает позиции"""
+    """Слить переданные настройки с сохранёнными; positions и node_styles = null очищают поле"""
     # Блокируем строку на время слияния, чтобы параллельные сохранения не затирали друг друга
     # populate_existing обновляет объект из identity map: иначе слияние пойдёт по устаревшим данным
     user = (
@@ -229,6 +229,9 @@ async def update_preferences(
             prefs.pop(field, None)
         elif field == "positions":
             prefs[field] = {k: {"x": p.x, "y": p.y} for k, p in value.items()}
+        elif field == "node_styles":
+            # by_alias: поле градиента хранится как "from"
+            prefs[field] = {k: st.model_dump(by_alias=True) for k, st in value.items()}
         else:
             prefs[field] = value
     user.preferences = prefs

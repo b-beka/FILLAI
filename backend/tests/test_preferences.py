@@ -159,3 +159,55 @@ def test_public_profile_hides_preferences(client, auth_headers, test_user):
     assert "preferences" not in r.json()
     # А /me по-прежнему отдаёт
     assert client.get("/api/auth/me", headers=auth_headers).json()["preferences"]["theme"] == "glass"
+
+
+def test_node_styles_save_merge_and_clear(client, auth_headers):
+    one = {"type": "solid", "color": "#aabbcc"}
+    grad = {"type": "gradient", "from": "#000000", "to": "#FFFFFF", "angle": 360}
+    r = client.patch(URL, json={"node_styles": {"a": one}}, headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["node_styles"] == {"a": one}
+    # Остальные настройки не затираются, node_styles заменяется целиком
+    r = client.patch(URL, json={"theme": "dark"}, headers=auth_headers)
+    assert r.json() == {"node_styles": {"a": one}, "theme": "dark"}
+    r = client.patch(URL, json={"node_styles": {"b": grad}}, headers=auth_headers)
+    assert r.json()["node_styles"] == {"b": grad}
+    r = client.patch(URL, json={"node_styles": None}, headers=auth_headers)
+    assert r.status_code == 200
+    assert "node_styles" not in r.json()
+    assert r.json()["theme"] == "dark"
+
+
+def test_node_styles_positions_unchanged(client, auth_headers):
+    client.patch(URL, json={"positions": {"a": {"x": 1, "y": 2}}}, headers=auth_headers)
+    r = client.patch(URL, json={"node_styles": {"a": {"type": "solid", "color": "#112233"}}}, headers=auth_headers)
+    assert r.json()["positions"] == {"a": {"x": 1.0, "y": 2.0}}
+
+
+def test_node_styles_invalid(client, auth_headers):
+    def bad(style):
+        return client.patch(URL, json={"node_styles": {"a": style}}, headers=auth_headers).status_code
+    assert bad({"type": "solid", "color": "red"}) == 422
+    assert bad({"type": "solid", "color": "#12"}) == 422
+    assert bad({"type": "solid", "color": "url(x)"}) == 422
+    assert bad({"type": "solid", "color": "#12345g"}) == 422
+    assert bad({"type": "gradient", "from": "#000000", "to": "#ffffff", "angle": 361}) == 422
+    assert bad({"type": "gradient", "from": "#000000", "to": "#ffffff", "angle": -1}) == 422
+    assert bad({"type": "gradient", "from": "#000000", "to": "url(x)", "angle": 10}) == 422
+    assert bad({"type": "other", "color": "#000000"}) == 422
+
+
+def test_node_styles_limits(client, auth_headers):
+    st = {"type": "solid", "color": "#000000"}
+    ok = {f"n{i}": st for i in range(200)}
+    assert client.patch(URL, json={"node_styles": ok}, headers=auth_headers).status_code == 200
+    many = {f"n{i}": st for i in range(201)}
+    assert client.patch(URL, json={"node_styles": many}, headers=auth_headers).status_code == 422
+    assert client.patch(URL, json={"node_styles": {"k" * 128: st}}, headers=auth_headers).status_code == 200
+    assert client.patch(URL, json={"node_styles": {"k" * 129: st}}, headers=auth_headers).status_code == 422
+
+
+def test_invalid_color_not_echoed(client, auth_headers):
+    r = client.patch(URL, json={"node_styles": {"a": {"type": "solid", "color": "url(secret)"}}}, headers=auth_headers)
+    assert r.status_code == 422
+    assert "url(secret)" not in r.text
