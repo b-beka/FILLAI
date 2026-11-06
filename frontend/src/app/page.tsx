@@ -9,6 +9,7 @@ import SearchBar from '@/components/SearchBar';
 import TrainingPanel from '@/components/TrainingPanel';
 import NodeMenu, { type MenuItem } from '@/components/NodeMenu';
 import ConfirmDelete from '@/components/ConfirmDelete';
+import ColorPicker from '@/components/ColorPicker';
 import { api, ApiError, type Level, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
@@ -18,6 +19,7 @@ import { homePoints, isNested, LEVEL_LABEL, levelScene, NODE_LOOK, radialLayout,
 import { usePreferences } from '@/lib/preferences';
 import { buildTree, type SphereGroup } from '@/lib/tree';
 import { menuFor, type NodeMenuTarget } from '@/lib/nodeMenu';
+import { edgeColor, parentMap, resolveStyle, sameStyle, styleToCss, type NodeStyle } from '@/lib/nodeStyle';
 import { u } from '@/lib/units';
 
 const MAX_COURSES = 24;
@@ -33,6 +35,9 @@ function topicIcon(name: string, size: number) {
   return <TopicIcon name={name} size={u(Math.round(size * 0.4))} strokeWidth={1.3} />;
 }
 
+// Свой сохранённый цвет узла или null
+const cleanOwn = (s: NodeStyle | undefined): NodeStyle | null => (s && styleToCss(s) ? s : null);
+
 function Home() {
   const router = useRouter();
   const params = useSearchParams();
@@ -42,6 +47,9 @@ function Home() {
   // Свежая карта позиций: два быстрых отпускания не должны затереть друг друга
   const positions = useRef(prefs.positions);
   positions.current = prefs.positions;
+  // То же для цветов: два быстрых сохранения подряд не затрут друг друга
+  const styles = useRef(prefs.nodeStyles);
+  styles.current = prefs.nodeStyles;
   const [topic, setTopic] = useState('');
   const [showProgress, setShowProgress] = useState(false);
   const [progress, setProgress] = useState<number | null>(null);
@@ -60,6 +68,9 @@ function Home() {
   // Меню узла (точка в координатах окна) и окно подтверждения удаления
   const [menu, setMenu] = useState<{ target: NodeMenuTarget; at: Point } | null>(null);
   const [deleting, setDeleting] = useState<NodeMenuTarget | null>(null);
+  // Панель цвета и живой предпросмотр: пока человек двигает ползунок, граф красится, а настройки не пишутся
+  const [picker, setPicker] = useState<{ target: NodeMenuTarget; at: Point } | null>(null);
+  const [preview, setPreview] = useState<{ id: string; style: NodeStyle | null } | null>(null);
   const menuOpener = useRef<Element | null>(null); // узел, с которого открыто меню: туда вернётся фокус после окна
 
   // Нет ключа AI — сразу говорим, куда его вписать, а не после неудачной генерации
@@ -78,6 +89,14 @@ function Home() {
   const hasPending = !!pending;
   const layout = useMemo(() => radialLayout(tree, hasPending ? ['pending'] : []), [tree, hasPending]);
   const homes = useMemo(() => homePoints(layout.positions, prefs.positions, prefs.graphMode), [layout, prefs.positions, prefs.graphMode]);
+  // Цвета с предпросмотром поверх сохранённых
+  const liveStyles = useMemo(() => {
+    if (!preview) return prefs.nodeStyles;
+    const next = { ...prefs.nodeStyles };
+    if (preview.style) next[preview.id] = preview.style;
+    else delete next[preview.id];
+    return next;
+  }, [prefs.nodeStyles, preview]);
   const levelsOpen = levels !== 'graph';
   // До ответа сервера граф стоит как был: кольца с ложными нулями хуже короткого ожидания
   const scene = useMemo(() => (levels !== 'graph' && skills ? levelScene(tree, skills, levels, homes) : null), [levels, skills, tree, homes]);
@@ -105,11 +124,19 @@ function Home() {
       throw e;
     }
     const gone = new Set(t.nodeIds);
+    // Позиции и цвета исчезнувших узлов чистим одним обновлением
+    const cleared: { positions?: typeof positions.current; nodeStyles?: typeof styles.current } = {};
     const rest = Object.keys(positions.current).filter((k) => !gone.has(k));
     if (rest.length !== Object.keys(positions.current).length) {
       positions.current = Object.fromEntries(rest.map((k) => [k, positions.current[k]]));
-      update({ positions: positions.current });
+      cleared.positions = positions.current;
     }
+    const styleRest = Object.keys(styles.current).filter((k) => !gone.has(k));
+    if (styleRest.length !== Object.keys(styles.current).length) {
+      styles.current = Object.fromEntries(styleRest.map((k) => [k, styles.current[k]]));
+      cleared.nodeStyles = styles.current;
+    }
+    if (cleared.positions || cleared.nodeStyles) update(cleared);
     if (selectedId && t.courses.some((c) => c.id === selectedId)) select(null);
     setDeleting(null);
     // Удаление уже прошло: сбой перезагрузки окну не показываем, повторное удаление дало бы 404
@@ -349,7 +376,7 @@ function Home() {
     x: e.x,
     y: e.y,
     content: (
-      <span className="font-light text-ink" style={{ fontSize: u(24) }}>
+      <span className="font-light" style={{ color: 'var(--own-ink, rgb(var(--ink)))', fontSize: u(24) }}>
         {e.percent}%
       </span>
     ),
@@ -379,6 +406,24 @@ function Home() {
     }
   }
 
+  // Цвет ветвью: узел без своего цвета берёт цвет ближайшего предка (родители по рёбрам дерева), me цвет не передаёт.
+  // Связь к узлу берёт его цвет с прозрачностью. Узлы колец видны с теми же цветами
+  const parents = parentMap(edges);
+  const coloured = shownNodes.map((n) => {
+    const style = resolveStyle(n.id, liveStyles, parents);
+    const css = styleToCss(style);
+    return css ? { ...n, style: css, tint: edgeColor(style) } : n;
+  });
+
+  const commitStyle = (id: string, style: NodeStyle | null) => {
+    if (sameStyle(styles.current[id] ?? null, style)) return;
+    const next = { ...styles.current };
+    if (style) next[id] = style;
+    else delete next[id];
+    styles.current = next;
+    update({ nodeStyles: next });
+  };
+
   // Луч и параллакс фона за курсором (идея из прототипа living-graph-ui): только на главной
   const canvas = useRef<HTMLDivElement>(null);
   const parallax = (e: PointerEvent<HTMLElement>) => {
@@ -400,9 +445,10 @@ function Home() {
     } catch {}
   };
 
-  // Пункты меню узла. Сюда же встанет «Цвет» (задача 4): новый пункт добавляется в начало массива
+  // Пункты меню узла; у me и pending меню нет
   const menuItems = (t: NodeMenuTarget): MenuItem[] => [
     ...(t.kind === 'course' ? [{ id: 'open', icon: 'book' as const, label: 'Открыть', onSelect: () => router.push(`/course/${t.courses[0].id}`) }] : []),
+    { id: 'color', icon: 'palette', label: 'Цвет', onSelect: () => setPicker({ target: t, at: menu?.at ?? { x: 0, y: 0 } }) },
     { id: 'delete', icon: 'trash', label: t.kind === 'sphere' ? 'Удалить сферу…' : 'Удалить', danger: true, onSelect: () => setDeleting(t) },
   ];
 
@@ -420,7 +466,7 @@ function Home() {
     <div ref={canvas} onPointerMove={parallax} className="bg-canvas absolute inset-0">
       <Stage>
         <LivingGraph
-          nodes={shownNodes}
+          nodes={coloured}
           edges={shownEdges}
           radius={layout.radius}
           avoid=".search"
@@ -496,6 +542,22 @@ function Home() {
           label={menu.target.label}
           items={menuItems(menu.target)}
           onClose={() => setMenu(null)}
+        />
+      )}
+      {picker && (
+        <ColorPicker
+          key={picker.target.nodeIds[0]}
+          at={picker.at}
+          label={picker.target.label}
+          start={cleanOwn(styles.current[picker.target.nodeIds[0]])}
+          inherited={resolveStyle(parents.get(picker.target.nodeIds[0]) ?? 'me', styles.current, parents)}
+          returnFocus={menuOpener.current}
+          onPreview={(style) => setPreview(style === undefined ? null : { id: picker.target.nodeIds[0], style })}
+          onCommit={(style) => commitStyle(picker.target.nodeIds[0], style)}
+          onClose={() => {
+            setPicker(null);
+            setPreview(null);
+          }}
         />
       )}
       {deleting && <ConfirmDelete target={deleting} returnFocus={menuOpener.current} onCancel={() => setDeleting(null)} onConfirm={() => performDelete(deleting)} />}

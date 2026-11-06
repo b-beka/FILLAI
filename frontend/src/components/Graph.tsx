@@ -30,6 +30,9 @@ export interface GraphNode {
   note?: string; // дополнение к подписи, не обрезается вместе с ней (процент на кольце)
   hint?: string; // подсказка при наведении и имя для экранного диктора, по умолчанию label
   from?: Point; // откуда вылетает новый узел, по умолчанию сразу дома
+  // Цвет узла: фон (цвет или градиент) и цвет значка с достаточным контрастом. Тень .node остаётся
+  style?: { background: string; color: string };
+  tint?: string; // цвет связи, которая ведёт к узлу (цвет ветви с прозрачностью); без него связь обычная
 }
 
 // Сцена 1353×1117 в единицах макета, центрируется в холсте
@@ -366,6 +369,7 @@ export function LivingGraph({
       if (b === lit) neighbours.add(a);
     }
   }
+  const tints = new Map(nodes.map((n) => [n.id, n.tint]));
   const hiddenIds = new Set(nodes.filter((n) => n.hidden).map((n) => n.id));
   const fadedIds = new Set(nodes.filter((n) => n.faded).map((n) => n.id));
   const popIds = new Set(nodes.filter((n) => n.pop).map((n) => n.id));
@@ -492,7 +496,7 @@ export function LivingGraph({
                 key={`${a}-${b}`}
                 d={radius > 0 && !level ? edgePath(p, q) : `M${p.x} ${p.y}L${q.x} ${q.y}`}
                 fill="none"
-                stroke="var(--edge)"
+                stroke={tints.get(b) ?? 'var(--edge)'}
                 strokeWidth={6}
                 strokeLinecap="round"
                 pathLength={grow ? 1 : undefined}
@@ -549,6 +553,8 @@ export function LivingGraph({
                 transition: `transform 150ms ease-out, opacity ${FADE_MS}ms`,
                 animationDelay: n.delay ? `${n.delay}ms` : undefined,
                 ...(n.pop ? ({ '--spring': SPRING } as CSSProperties) : null),
+                ...n.style,
+                ...(n.style ? ({ '--own-ink': n.style.color } as CSSProperties) : null),
               }}
             >
               {n.content}

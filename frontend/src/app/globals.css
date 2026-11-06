@@ -387,11 +387,189 @@ body {
 /* Меню узла и окно удаления: выше поиска (16), панели (15) и стрелки (19/20). Рисуются в body, вне графа.
    Фон непрозрачный на цветах темы: читается на любом холсте и в стекле */
 .node-menu,
-.confirm-dialog {
+.confirm-dialog,
+.color-picker {
   background: rgb(var(--side));
   color: rgb(var(--ink));
   border: 1px solid rgb(var(--line));
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+}
+.color-picker {
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  font-size: 14px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  animation: menu-in 0.12s ease-out;
+}
+.cp-row {
+  display: flex;
+  align-items: center;
+}
+.cp-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 300;
+}
+.cp-small {
+  font-size: 13px;
+  opacity: 0.75;
+}
+.cp-icon,
+.cp-seg,
+.cp-reset {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  border-radius: 10px;
+}
+.cp-icon {
+  width: 32px;
+}
+.cp-icon:hover,
+.cp-reset:hover:not(:disabled),
+.cp-seg:hover {
+  background: rgb(var(--ink) / 0.12);
+}
+.cp-seg-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 12px;
+  background: rgb(var(--ink) / 0.1);
+}
+.cp-seg.on {
+  background: rgb(var(--ink) / 0.9);
+  color: rgb(var(--side));
+}
+.cp-reset {
+  border: 1px solid rgb(var(--line));
+}
+.cp-reset:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.cp-square {
+  position: relative;
+  height: 150px;
+  border-radius: 10px;
+  cursor: crosshair;
+  touch-action: none;
+  background-image: linear-gradient(to top, #000, rgba(0, 0, 0, 0)), linear-gradient(to right, #fff, rgba(255, 255, 255, 0));
+}
+.cp-thumb {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 4px rgba(0, 0, 0, 0.4);
+  pointer-events: none;
+}
+.cp-chip,
+.cp-swatch,
+.cp-dot {
+  border-radius: 50%;
+  border: 2px solid rgb(var(--line));
+}
+.cp-chip {
+  width: 32px;
+  height: 32px;
+}
+.cp-chip.on {
+  border-color: rgb(var(--ink));
+}
+.cp-ring {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  border-radius: 50%;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.25), 0 0 0 2px rgb(var(--line));
+}
+.cp-swatches {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  justify-items: center;
+}
+.cp-swatch {
+  width: 30px;
+  height: 30px;
+}
+.cp-swatch:hover {
+  border-color: rgb(var(--ink));
+}
+.cp-dot {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+.cp-hex {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--line));
+  background: rgb(var(--ink) / 0.06);
+  color: inherit;
+  font-family: ui-monospace, monospace;
+}
+.color-picker :focus-visible {
+  outline: 2px solid rgb(var(--ink));
+  outline-offset: 2px;
+}
+.cp-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  background: rgb(var(--ink) / 0.25);
+  cursor: pointer;
+}
+.cp-hue {
+  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+}
+.cp-range::-webkit-slider-runnable-track {
+  height: 12px;
+  background: transparent;
+}
+.cp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -3px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+.cp-range::-moz-range-track {
+  height: 12px;
+  background: transparent;
+}
+.cp-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  background: transparent;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 .node-menu {
   position: fixed;
@@ -457,6 +635,7 @@ body {
     transition: none !important;
   }
   .node-menu,
+  .color-picker,
   .confirm-backdrop,
   .confirm-dialog,
   .node-in,
