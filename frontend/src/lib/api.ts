@@ -204,7 +204,9 @@ export const api = {
   myCourses: () => request<Course[]>('/api/courses/my'),
   publicCourses: () => request<Course[]>('/api/courses'),
   course: (id: string) => request<Course>(`/api/courses/${id}`),
-  deleteCourse: (id: string) => request<void>(`/api/courses/${id}`, { method: 'DELETE' }),
+  deleteCourse: (id: string) => request<{ deleted: number }>(`/api/courses/${id}`, { method: 'DELETE' }),
+  // Курсы пользователя в сфере или подтеме; сами категории остаются
+  deleteCategory: (id: string) => request<{ deleted: number }>(`/api/courses/category/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   enroll: (id: string) => post<unknown>(`/api/courses/${id}/enroll`),
 
   // Мини-курс: 15–30 минут, уровень под пользователя (презентация, слайд «FILL AI»)

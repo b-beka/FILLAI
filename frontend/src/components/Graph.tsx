@@ -19,6 +19,8 @@ export interface GraphNode {
   labelWidth?: number; // предел ширины подписи, по умолчанию 260
   showLabel?: boolean;
   onClick?: () => void;
+  // Правый клик, долгое нажатие или клавиша меню: точка в координатах окна, откуда открыть меню узла
+  onContext?: (at: Point) => void;
   active?: boolean;
   pulse?: boolean;
   delay?: number;
@@ -48,6 +50,9 @@ export function Stage({ children }: { children: ReactNode }) {
 const ALPHA_MIN = 0.002;
 const ALPHA_DECAY = 0.985;
 const DRAG_THRESHOLD = 5;
+// Долгое нажатие на касании открывает меню, как правый клик; сдвиг пальца дальше LONG_PRESS_SLOP его отменяет
+const LONG_PRESS_MS = 500;
+const LONG_PRESS_SLOP = 8;
 const ZOOM = { min: 0.35, max: 2.5 };
 // Вид вписывает рамку домашних точек в видимую область над строкой поиска
 const FIT_EASE = 0.08;
@@ -100,6 +105,7 @@ export function LivingGraph({
   const drag = useRef<{ id: string; start: Point; moved: boolean; grab: Point; held: string[] } | null>(null);
   const pan = useRef<{ start: Point; from: View } | null>(null);
   const suppressClick = useRef<string | null>(null);
+  const longPress = useRef<{ id: string; x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
   const savedView = useRef<View | null>(null); // вид до входа в уровни: вернётся при выходе, fitted они не трогают
   const backgroundDown = useRef(false);
   const rings = useRef<Level>({ center: { x: 0, y: 0 }, outer: 1 }); // последние кольца: при выходе они гаснут на месте
@@ -168,7 +174,13 @@ export function LivingGraph({
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     let raf = 0;
 
+    const cancelLongPress = () => {
+      if (longPress.current) clearTimeout(longPress.current.timer);
+      longPress.current = null;
+    };
     const onMove = (e: PointerEvent) => {
+      const lp = longPress.current;
+      if (lp && Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > LONG_PRESS_SLOP) cancelLongPress();
       const p = toStage(e.clientX, e.clientY);
       if (!p) return;
       const d = drag.current;
@@ -191,6 +203,7 @@ export function LivingGraph({
       }
     };
     const onUp = () => {
+      cancelLongPress();
       const dropped = drag.current?.moved ? drag.current : null;
       drag.current = null;
       pan.current = null;
@@ -326,6 +339,7 @@ export function LivingGraph({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
       el?.removeEventListener('wheel', onWheel);
+      cancelLongPress();
     };
   }, [toStage]);
 
@@ -366,6 +380,20 @@ export function LivingGraph({
     const p = toStage(e.clientX, e.clientY);
     const b = bodies.current.get(id);
     if (!p || !b) return;
+    if (e.pointerType === 'touch' && nodesRef.current.find((n) => n.id === id)?.onContext) {
+      if (longPress.current) clearTimeout(longPress.current.timer);
+      const at = { x: e.clientX, y: e.clientY };
+      const timer = setTimeout(() => {
+        longPress.current = null;
+        // Уже потащили — это перетаскивание, а не долгое нажатие
+        if (drag.current?.moved) return;
+        drag.current = null;
+        suppressClick.current = id; // отпускание после меню не должно нажимать узел
+        focusNode(id);
+        nodesRef.current.find((n) => n.id === id)?.onContext?.(at);
+      }, LONG_PRESS_MS);
+      longPress.current = { id, ...at, timer };
+    }
     const w = toWorld(p);
     // Пользователь двигает только себя: сферы вокруг него не его ветвь
     const held = id === 'me' ? [id] : [id, ...descendants(id, edges)];
@@ -394,6 +422,30 @@ export function LivingGraph({
   const clickBackground = () => {
     if (backgroundDown.current && level) onExitView?.();
     backgroundDown.current = false;
+  };
+  // Правая кнопка и клавиша меню: браузерное меню не нужно, своё открываем у курсора или у центра узла
+  // Фокус на узле перед меню: Esc вернёт его сюда
+  const focusNode = (id: string) => layer.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  const openContext = (n: GraphNode, el: HTMLElement, at: Point | null) => {
+    if (!n.onContext || n.faded || level) return;
+    el.focus({ preventScroll: true });
+    const r = el.getBoundingClientRect();
+    n.onContext(at ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 });
+  };
+  const contextMenu = (n: GraphNode) => (e: React.MouseEvent<HTMLElement>) => {
+    if (!n.onContext || n.faded || level) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // От клавиши координат курсора нет: pointerType пустой или клик в (0, 0)
+    const type = (e.nativeEvent as PointerEvent).pointerType;
+    const fromKeyboard = type === '' || (e.clientX === 0 && e.clientY === 0);
+    openContext(n, e.currentTarget, fromKeyboard ? null : { x: e.clientX, y: e.clientY });
+  };
+  const nodeKey = (n: GraphNode) => (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return;
+    if (!n.onContext) return;
+    e.preventDefault();
+    openContext(n, e.currentTarget, null);
   };
   const click = (n: GraphNode) => () => {
     if (suppressClick.current === n.id) {
@@ -461,9 +513,12 @@ export function LivingGraph({
             // Всегда кнопка: подтема становится нажимаемой на кольцах, и смена тега пересоздала бы узел посреди полёта
             <button
               key={n.id}
+              data-node-id={n.id}
               type="button"
               onClick={click(n)}
               onPointerDown={startDrag(n.id)}
+              onContextMenu={contextMenu(n)}
+              onKeyDown={nodeKey(n)}
               onPointerEnter={() => setHover(n.id)}
               onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
               aria-label={n.hint ?? n.label}

@@ -7,6 +7,8 @@ import { Icon, UserSolid } from '@/components/Icons';
 import ArrowFlight from '@/components/ArrowFlight';
 import SearchBar from '@/components/SearchBar';
 import TrainingPanel from '@/components/TrainingPanel';
+import NodeMenu, { type MenuItem } from '@/components/NodeMenu';
+import ConfirmDelete from '@/components/ConfirmDelete';
 import { api, type Level, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
@@ -15,6 +17,7 @@ import { TopicIcon } from '@/lib/topicIcons';
 import { homePoints, isNested, LEVEL_LABEL, levelScene, NODE_LOOK, radialLayout, rememberPositions, type LevelEntry } from '@/lib/layout';
 import { usePreferences } from '@/lib/preferences';
 import { buildTree, type SphereGroup } from '@/lib/tree';
+import { menuFor, type NodeMenuTarget } from '@/lib/nodeMenu';
 import { u } from '@/lib/units';
 
 const MAX_COURSES = 24;
@@ -34,7 +37,7 @@ function Home() {
   const router = useRouter();
   const params = useSearchParams();
   const { user } = useAuth();
-  const { courses, loaded, pending, generate, dismissError } = useCourses();
+  const { courses, loaded, pending, generate, dismissError, reload } = useCourses();
   const { prefs, update } = usePreferences();
   // Свежая карта позиций: два быстрых отпускания не должны затереть друг друга
   const positions = useRef(prefs.positions);
@@ -54,6 +57,10 @@ function Home() {
   const [landed, setLanded] = useState(false);
   const [arrowBack, setArrowBack] = useState(false);
   const submitting = useRef(false);
+  // Меню узла (точка в координатах окна) и окно подтверждения удаления
+  const [menu, setMenu] = useState<{ target: NodeMenuTarget; at: Point } | null>(null);
+  const [deleting, setDeleting] = useState<NodeMenuTarget | null>(null);
+  const menuOpener = useRef<Element | null>(null); // узел, с которого открыто меню: туда вернётся фокус после окна
 
   // Нет ключа AI — сразу говорим, куда его вписать, а не после неудачной генерации
   useEffect(() => {
@@ -70,6 +77,32 @@ function Home() {
   const levelsOpen = levels !== 'graph';
   // До ответа сервера граф стоит как был: кольца с ложными нулями хуже короткого ожидания
   const scene = useMemo(() => (levels !== 'graph' && skills ? levelScene(tree, skills, levels, homes) : null), [levels, skills, tree, homes]);
+
+  // Удаление: курс, подтема или сфера. Сфера без настоящей категории («Общее») удаляется курс за курсом.
+  // Успех чистит позиции исчезнувших узлов, снимает выбор и перезагружает курсы; сбой пробрасывается окну
+  const performDelete = async (t: NodeMenuTarget) => {
+    try {
+      if (t.kind === 'course' || t.categoryId === null) {
+        for (const c of t.courses) await api.deleteCourse(c.id);
+      } else {
+        await api.deleteCategory(t.categoryId);
+      }
+    } catch (e) {
+      // Часть курсов могла удалиться до сбоя: список должен это показать
+      if (t.courses.length > 1 && t.categoryId === null) reload().catch(() => {});
+      throw e;
+    }
+    const gone = new Set(t.nodeIds);
+    const rest = Object.keys(positions.current).filter((k) => !gone.has(k));
+    if (rest.length !== Object.keys(positions.current).length) {
+      positions.current = Object.fromEntries(rest.map((k) => [k, positions.current[k]]));
+      update({ positions: positions.current });
+    }
+    if (selectedId && t.courses.some((c) => c.id === selectedId)) select(null);
+    setDeleting(null);
+    // Удаление уже прошло: сбой перезагрузки окну не показываем, повторное удаление дало бы 404
+    await reload().catch(() => {});
+  };
 
   // Тема, введённая до входа в аккаунт (см. /login?topic=)
   useEffect(() => {
@@ -206,6 +239,17 @@ function Home() {
   // Узлы графа: вы → сферы → подтемы → курсы. Подтема с одним курсом узла не получает.
   // x, y — домашние точки: сохранённая позиция или расчётная из radialLayout
   const home = (id: string) => homes.get(id) ?? { x: 0, y: 0 };
+  // Правый клик, долгое нажатие и клавиша меню. В режимах уровней меню нет; у me и pending его нет совсем
+  const contextOf = (id: string) => {
+    if (levelsOpen) return undefined;
+    const target = menuFor(id, tree);
+    return target
+      ? (at: Point) => {
+          menuOpener.current = document.activeElement; // граф сфокусировал узел до вызова
+          setMenu({ target, at });
+        }
+      : undefined;
+  };
   const nodes: GraphNode[] = [
     { id: 'me', ...home('me'), size: 100, content: <UserSolid size={u(46)} />, label: user ? user.full_name || user.username : 'Вы', showLabel: true, onClick: toggleLevels },
   ];
@@ -222,7 +266,7 @@ function Home() {
   tree.forEach((sp, si) => {
     const spId = `sp-${sp.key}`;
     const { size, label: labelWidth } = NODE_LOOK.sphere;
-    nodes.push({ id: spId, ...home(spId), size, content: topicIcon(sp.icon, size), label: sp.label, labelWidth, showLabel: true, delay: 40 * si, active: highlight === spId, onClick: () => openSphere(sp.key) });
+    nodes.push({ id: spId, ...home(spId), size, content: topicIcon(sp.icon, size), label: sp.label, labelWidth, showLabel: true, delay: 40 * si, active: highlight === spId, onClick: () => openSphere(sp.key), onContext: contextOf(spId) });
     edges.push(['me', spId]);
 
     sp.subtopics.forEach((st, ti) => {
@@ -230,7 +274,7 @@ function Home() {
       const stId = `st-${st.key}`;
       if (nested) {
         const { size, label: labelWidth } = NODE_LOOK.subtopic;
-        nodes.push({ id: stId, ...home(stId), size, content: topicIcon(st.icon, size), label: st.label, labelWidth, showLabel: true, delay: 40 * si + 30 * ti, active: highlight === stId });
+        nodes.push({ id: stId, ...home(stId), size, content: topicIcon(st.icon, size), label: st.label, labelWidth, showLabel: true, delay: 40 * si + 30 * ti, active: highlight === stId, onContext: contextOf(stId) });
         edges.push([spId, stId]);
       }
       const parentId = nested ? stId : spId;
@@ -249,6 +293,7 @@ function Home() {
           showLabel: true,
           active: isSelected,
           onClick: () => select(isSelected ? null : c.id),
+          onContext: contextOf(id),
           delay: 40 * si + 30 * ti + 20 * ci,
         });
         edges.push([parentId, id]);
@@ -341,6 +386,12 @@ function Home() {
     } catch {}
   };
 
+  // Пункты меню узла. Сюда же встанет «Цвет» (задача 4): новый пункт добавляется в начало массива
+  const menuItems = (t: NodeMenuTarget): MenuItem[] => [
+    ...(t.kind === 'course' ? [{ id: 'open', icon: 'book' as const, label: 'Открыть', onSelect: () => router.push(`/course/${t.courses[0].id}`) }] : []),
+    { id: 'delete', icon: 'trash', label: t.kind === 'sphere' ? 'Удалить сферу…' : 'Удалить', danger: true, onSelect: () => setDeleting(t) },
+  ];
+
   const levelCaption = skillsFailed
     ? 'Не удалось загрузить уровни'
     : !scene
@@ -424,6 +475,16 @@ function Home() {
           )}
         </div>
       )}
+
+      {menu && (
+        <NodeMenu
+          at={menu.at}
+          label={menu.target.label}
+          items={menuItems(menu.target)}
+          onClose={() => setMenu(null)}
+        />
+      )}
+      {deleting && <ConfirmDelete target={deleting} returnFocus={menuOpener.current} onCancel={() => setDeleting(null)} onConfirm={() => performDelete(deleting)} />}
 
       {!aiReady && !pending?.error && (
         <div
