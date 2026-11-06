@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './Icons';
-import { cameraFor, descendants, edgePath, fitView, ringBands, shouldKeepFit, type Area, type LevelView, type View } from '@/lib/layout';
+import { cameraFor, descendants, dragStarted, edgePath, fitView, ringBands, shouldKeepFit, type Area, type LevelView, type View } from '@/lib/layout';
 import { SPRING } from '@/lib/flightPath';
 import { kickAway, moveHeld, NODE_GAP, pushedBy, separate, SEPARATE_ITERATIONS, stepPhysics, type Body, type Point } from '@/lib/physics';
 import { STAGE, u } from '@/lib/units';
@@ -188,7 +188,7 @@ export function LivingGraph({
       if (!p) return;
       const d = drag.current;
       if (d) {
-        if (Math.hypot(p.x - d.start.x, p.y - d.start.y) > DRAG_THRESHOLD) d.moved = true;
+        if (dragStarted(Math.hypot(p.x - d.start.x, p.y - d.start.y), !!longPress.current, DRAG_THRESHOLD)) d.moved = true;
         const b = bodies.current.get(d.id);
         if (b && d.moved) {
           const w = toWorld(p);
@@ -360,7 +360,8 @@ export function LivingGraph({
   };
 
   // Соседи узла под курсором — подсвечиваем, остальное приглушаем (как в Obsidian). На кольцах всё и так на виду
-  const lit = level ? null : hover;
+  // Узел под курсором мог исчезнуть (удаление с клавиатуры): такая подсветка приглушила бы весь граф
+  const lit = level || !hover || !nodes.some((n) => n.id === hover) ? null : hover;
   const neighbours = new Set<string>();
   if (lit) {
     neighbours.add(lit);
