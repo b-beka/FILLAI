@@ -6,6 +6,7 @@ import {
   edgePath,
   fitView,
   homePoints,
+  dragStarted,
   isNested,
   LEVEL_OUTER,
   levelScene,
@@ -772,5 +773,65 @@ describe('кольца уровней и твёрдые узлы', () => {
       const scene = levelScene(tree, { overall_percent: 40, skills: [skill('a', 50, list)] }, { sphere: 'a' }, radialLayout(tree).positions)!;
       staysHome(scene.entries, scene.center);
     }
+  });
+});
+
+describe('homePoints: ветвь двигается вместе с родителем', () => {
+  const auto = new Map<string, Point>([
+    ['me', { x: 0, y: 0 }],
+    ['sp-a', { x: 100, y: 0 }],
+    ['st-x', { x: 200, y: 0 }],
+    ['c-new', { x: 300, y: 0 }],
+    ['c-direct', { x: 150, y: 50 }],
+  ]);
+  const parents = new Map([
+    ['sp-a', 'me'],
+    ['st-x', 'sp-a'],
+    ['c-new', 'st-x'],
+    ['c-direct', 'sp-a'],
+  ]);
+
+  it('новый узел в сдвинутой сфере встаёт со сдвигом сферы', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 100, y: 500 } }, 'free', parents);
+    expect(homes.get('c-direct')).toEqual({ x: 150, y: 550 });
+  });
+
+  it('глубокая цепочка st- -> c- сдвигается целиком', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 110, y: 20 } }, 'free', parents);
+    expect(homes.get('st-x')).toEqual({ x: 210, y: 20 });
+    expect(homes.get('c-new')).toEqual({ x: 310, y: 20 });
+  });
+
+  it('сохранённая позиция ребёнка важнее сдвига родителя', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 0, y: 0 }, 'st-x': { x: 5, y: 5 } }, 'free', parents);
+    expect(homes.get('st-x')).toEqual({ x: 5, y: 5 });
+    expect(homes.get('c-new')).toEqual({ x: 105, y: 5 });
+  });
+
+  it('сдвинутый me не двигает ветви', () => {
+    const homes = homePoints(auto, { me: { x: -50, y: 30 } }, 'free', parents);
+    expect(homes.get('sp-a')).toEqual({ x: 100, y: 0 });
+    expect(homes.get('c-new')).toEqual({ x: 300, y: 0 });
+  });
+
+  it('фиксированный режим расчётные точки не меняет', () => {
+    const homes = homePoints(auto, { 'sp-a': { x: 100, y: 500 } }, 'fixed', parents);
+    expect(homes.get('c-direct')).toEqual({ x: 150, y: 50 });
+  });
+
+  it('цикл в родителях не зацикливает', () => {
+    const loop = new Map([['sp-a', 'st-x'], ['st-x', 'sp-a']]);
+    expect(() => homePoints(auto, {}, 'free', loop)).not.toThrow();
+  });
+});
+
+describe('dragStarted', () => {
+  it('пока долгое нажатие живо, дрожь пальца не тащит узел', () => {
+    expect(dragStarted(3, true, 5)).toBe(false);
+    expect(dragStarted(30, true, 5)).toBe(false);
+  });
+  it('без долгого нажатия порог обычный', () => {
+    expect(dragStarted(3, false, 5)).toBe(false);
+    expect(dragStarted(6, false, 5)).toBe(true);
   });
 });

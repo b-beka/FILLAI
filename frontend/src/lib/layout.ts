@@ -126,15 +126,38 @@ const isPoint = (p: Point | undefined): p is Point => !!p && Number.isFinite(p.x
 // Домашние точки графа. Свободный режим: сохранённая позиция важнее расчётной.
 // Фиксированный: только расчётные, ручная расстановка лежит нетронутой и вернётся при выключении.
 // Берём только узлы из раскладки, поэтому позиции удалённых курсов просто не действуют
-export function homePoints(auto: Map<string, Point>, positions: Positions, mode: GraphMode) {
+export function homePoints(auto: Map<string, Point>, positions: Positions, mode: GraphMode, parents: ReadonlyMap<string, string> = new Map()) {
   const homes = new Map(auto);
   if (mode !== 'free') return homes;
-  auto.forEach((_, id) => {
+  const done = new Map<string, Point>();
+  // Узел без своей позиции едет вместе с родителем: расчётная точка плюс сдвиг родителя от его расчётной.
+  // me ветвь не двигает: сдвиг считается только от сфер и ниже. Родители обходятся сверху вниз, цикл обрывается
+  const resolve = (id: string, seen: Set<string>): Point => {
+    const cached = done.get(id);
+    if (cached) return cached;
+    const base = auto.get(id)!;
     const saved = positions[id];
-    if (isPoint(saved)) homes.set(id, { x: saved.x, y: saved.y });
-  });
+    let result = base;
+    if (isPoint(saved)) {
+      result = { x: saved.x, y: saved.y };
+    } else {
+      const parent = parents.get(id);
+      if (parent && parent !== 'me' && auto.has(parent) && !seen.has(parent)) {
+        const moved = resolve(parent, new Set(seen).add(id));
+        const was = auto.get(parent)!;
+        result = { x: base.x + moved.x - was.x, y: base.y + moved.y - was.y };
+      }
+    }
+    done.set(id, result);
+    return result;
+  };
+  auto.forEach((_, id) => homes.set(id, resolve(id, new Set([id]))));
   return homes;
 }
+
+// Тащат узел или нет. Пока долгое нажатие живо (палец в пределах допуска), дрожь не считается перетаскиванием:
+// допуск долгого нажатия в px экрана больше порога в единицах сцены, иначе на телефоне меню не успевало открыться
+export const dragStarted = (stageDistance: number, longPressAlive: boolean, threshold: number) => !longPressAlive && stageDistance > threshold;
 
 // Столько же принимает бэкенд (schemas.py), больше запрос отклоняется целиком
 export const POSITIONS_LIMIT = 200;
