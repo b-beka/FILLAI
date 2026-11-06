@@ -59,3 +59,16 @@ describe('несколько курсов без категории', () => {
     expect(t[0].subtopics.flatMap((s) => s.courses.map((x) => x.id))).toEqual(['a', 'b', 'd']);
   });
 });
+
+describe('buildTree: общий ключ Общее для видимых и всех курсов', () => {
+  const real = c('b', { id: 'g', label: 'Общее' });
+  const bare = c('a', null);
+  it('курс без категории встаёт в настоящее Общее, даже если его курсов нет среди видимых', () => {
+    const t = buildTree([bare], [bare, real]);
+    expect(t).toHaveLength(1);
+    expect(t[0].key).toBe('g');
+  });
+  it('без списка всех поведение прежнее', () => {
+    expect(buildTree([bare])[0].key).toBe('general');
+  });
+});

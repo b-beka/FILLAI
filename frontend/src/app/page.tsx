@@ -10,7 +10,7 @@ import TrainingPanel from '@/components/TrainingPanel';
 import NodeMenu, { type MenuItem } from '@/components/NodeMenu';
 import ConfirmDelete from '@/components/ConfirmDelete';
 import ColorPicker from '@/components/ColorPicker';
-import { api, ApiError, type Level, type Skills } from '@/lib/api';
+import { api, ApiError, type Course, type Level, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
@@ -18,7 +18,7 @@ import { TopicIcon } from '@/lib/topicIcons';
 import { homePoints, isNested, LEVEL_LABEL, levelScene, NODE_LOOK, radialLayout, rememberPositions, type LevelEntry } from '@/lib/layout';
 import { usePreferences } from '@/lib/preferences';
 import { buildTree, type SphereGroup } from '@/lib/tree';
-import { menuFor, type NodeMenuTarget } from '@/lib/nodeMenu';
+import { menuFor, pruneStale, type NodeMenuTarget } from '@/lib/nodeMenu';
 import { edgeColor, parentMap, resolveStyle, sameStyle, styleToCss, type NodeStyle } from '@/lib/nodeStyle';
 import { u } from '@/lib/units';
 
@@ -68,6 +68,7 @@ function Home() {
   // Меню узла (точка в координатах окна) и окно подтверждения удаления
   const [menu, setMenu] = useState<{ target: NodeMenuTarget; at: Point } | null>(null);
   const [deleting, setDeleting] = useState<NodeMenuTarget | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // Панель цвета и живой предпросмотр: пока человек двигает ползунок, граф красится, а настройки не пишутся
   const [picker, setPicker] = useState<{ target: NodeMenuTarget; at: Point } | null>(null);
   const [preview, setPreview] = useState<{ id: string; style: NodeStyle | null } | null>(null);
@@ -81,14 +82,28 @@ function Home() {
   const selectedId = params?.get('course');
   const visible = useMemo(() => courses.slice(0, MAX_COURSES), [courses]);
   const selected = visible.find((c) => c.id === selectedId) ?? null;
-  const tree = useMemo(() => buildTree(visible), [visible]);
+  const tree = useMemo(() => buildTree(visible, courses), [visible, courses]);
   // Удаление затрагивает все курсы сферы, а не только 24 видимых: окно считает по полному списку
   const fullTree = useMemo(() => buildTree(courses), [courses]);
   const coursesRef = useRef(courses);
   coursesRef.current = courses;
   const hasPending = !!pending;
   const layout = useMemo(() => radialLayout(tree, hasPending ? ['pending'] : []), [tree, hasPending]);
-  const homes = useMemo(() => homePoints(layout.positions, prefs.positions, prefs.graphMode), [layout, prefs.positions, prefs.graphMode]);
+  // Родители узлов по дереву: новый узел в сдвинутой ветви встаёт со сдвигом своего родителя
+  const treeParents = useMemo(() => {
+    const m = new Map<string, string>();
+    tree.forEach((sp) => {
+      m.set(`sp-${sp.key}`, 'me');
+      sp.subtopics.forEach((st) => {
+        const nested = isNested(sp, st);
+        if (nested) m.set(`st-${st.key}`, `sp-${sp.key}`);
+        st.courses.forEach((c) => m.set(`c-${c.id}`, nested ? `st-${st.key}` : `sp-${sp.key}`));
+      });
+    });
+    if (hasPending) m.set('pending', 'me');
+    return m;
+  }, [tree, hasPending]);
+  const homes = useMemo(() => homePoints(layout.positions, prefs.positions, prefs.graphMode, treeParents), [layout, prefs.positions, prefs.graphMode, treeParents]);
   // Цвета с предпросмотром поверх сохранённых
   const liveStyles = useMemo(() => {
     if (!preview) return prefs.nodeStyles;
@@ -102,47 +117,51 @@ function Home() {
   const scene = useMemo(() => (levels !== 'graph' && skills ? levelScene(tree, skills, levels, homes) : null), [levels, skills, tree, homes]);
 
   // Удаление: курс, подтема или сфера. Сфера без настоящей категории («Общее») удаляется курс за курсом.
-  // Успех чистит позиции исчезнувших узлов, снимает выбор и перезагружает курсы; сбой пробрасывается окну
+  // Окно остаётся с «Удаляю…», пока список не перезагружен: потом чистим позиции и цвета исчезнувших узлов и закрываем.
+  // Сбой удаления пробрасывается окну
+  const deleteOne = async (id: string) => {
+    try {
+      await api.deleteCourse(id);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
+  };
   const performDelete = async (t: NodeMenuTarget) => {
     try {
       if (t.kind === 'course' || t.categoryId === null) {
         // После частичного сбоя часть курсов уже удалена: повтор берёт только оставшиеся, а 404 считает удалением
         const left = new Set(coursesRef.current.map((c) => c.id));
-        for (const c of t.courses.filter((c) => left.has(c.id))) {
-          try {
-            await api.deleteCourse(c.id);
-          } catch (e) {
-            if (!(e instanceof ApiError && e.status === 404)) throw e;
-          }
-        }
+        for (const c of t.courses.filter((c) => left.has(c.id))) await deleteOne(c.id);
       } else {
         await api.deleteCategory(t.categoryId);
+        // Курсы без категории лежат в настоящей «Общее» и под категорию не попадают: удаляем по одному
+        for (const c of t.courses.filter((c) => !c.category)) await deleteOne(c.id);
       }
     } catch (e) {
       // Часть курсов могла удалиться до сбоя: список должен это показать
-      if (t.courses.length > 1 && t.categoryId === null) reload().catch(() => {});
+      if (t.courses.length > 1) reload().catch(() => {});
       throw e;
     }
-    const gone = new Set(t.nodeIds);
-    // Позиции и цвета исчезнувших узлов чистим одним обновлением
-    const cleared: { positions?: typeof positions.current; nodeStyles?: typeof styles.current } = {};
-    const rest = Object.keys(positions.current).filter((k) => !gone.has(k));
-    if (rest.length !== Object.keys(positions.current).length) {
-      positions.current = Object.fromEntries(rest.map((k) => [k, positions.current[k]]));
-      cleared.positions = positions.current;
+    // Удаление уже прошло: сбой перезагрузки окну не показываем (повтор дал бы 404), но человеку говорим
+    let fresh: Course[];
+    try {
+      fresh = await reload();
+      setNotice(null);
+    } catch {
+      const gone = new Set(t.courses.map((c) => c.id));
+      fresh = coursesRef.current.filter((c) => !gone.has(c.id));
+      setNotice('Удалено, но список не обновился. Обновите страницу.');
     }
-    const styleRest = Object.keys(styles.current).filter((k) => !gone.has(k));
-    if (styleRest.length !== Object.keys(styles.current).length) {
-      styles.current = Object.fromEntries(styleRest.map((k) => [k, styles.current[k]]));
-      cleared.nodeStyles = styles.current;
+    const pruned = pruneStale(fresh, positions.current, styles.current);
+    if (pruned.changed) {
+      positions.current = pruned.positions;
+      styles.current = pruned.nodeStyles;
+      update({ positions: pruned.positions, nodeStyles: pruned.nodeStyles });
     }
-    if (cleared.positions || cleared.nodeStyles) update(cleared);
     if (selectedId && t.courses.some((c) => c.id === selectedId)) select(null);
     setDeleting(null);
-    // Удаление уже прошло: сбой перезагрузки окну не показываем, повторное удаление дало бы 404
-    await reload().catch(() => {});
-    // Узла, с которого открывали меню, больше нет: фокус на строку поиска
-    document.querySelector<HTMLElement>('.search input')?.focus();
+    // Узла, с которого открывали меню, больше нет: фокус на строку поиска, но не на телефоне (поднимет клавиатуру)
+    if (!window.matchMedia('(pointer: coarse)').matches) document.querySelector<HTMLElement>('.search input')?.focus();
   };
 
   // Тема, введённая до входа в аккаунт (см. /login?topic=)
@@ -560,7 +579,19 @@ function Home() {
           }}
         />
       )}
-      {deleting && <ConfirmDelete target={deleting} returnFocus={menuOpener.current} onCancel={() => setDeleting(null)} onConfirm={() => performDelete(deleting)} />}
+      {deleting && (() => {
+        // Цель сверяется с актуальным деревом: курс, появившийся или пропавший за время диалога, виден в списке и счёте
+        const live = menuFor(deleting.nodeIds[0], fullTree) ?? deleting;
+        return <ConfirmDelete target={live} returnFocus={menuOpener.current} onCancel={() => setDeleting(null)} onConfirm={() => performDelete(live)} />;
+      })()}
+      {notice && (
+        <div role="status" className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-white" style={{ bottom: u(180), gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(16), maxWidth: u(676) }}>
+          <span className="font-light">{notice}</span>
+          <button onClick={() => setNotice(null)} aria-label="Закрыть" className="shrink-0 hover:opacity-70">
+            <Icon name="close" size={u(18)} />
+          </button>
+        </div>
+      )}
 
       {!aiReady && !pending?.error && (
         <div

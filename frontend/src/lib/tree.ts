@@ -27,11 +27,13 @@ function sphereOf(course: Course) {
 
 // Порядок сфер и подтем — по первому появлению курса, чтобы граф не прыгал.
 // /my отдаёт новые курсы первыми, поэтому идём от старых к новым
-export function buildTree(courses: Course[]): SphereGroup[] {
+// all — полный список курсов: по нему решается, есть ли настоящая сфера «Общее», чтобы видимая часть
+// и полное дерево (меню, удаление) называли её одним ключом
+export function buildTree(courses: Course[], all: Course[] = courses): SphereGroup[] {
   const spheres = new Map<string, SphereGroup>();
   const ordered = [...courses].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
   // Курсы без категории идут в настоящую сферу «Общее», если она уже есть в дереве
-  const general = ordered.map(sphereOf).find((s) => s?.label === GENERAL.label) ?? GENERAL;
+  const general = all.map(sphereOf).find((s) => s?.label === GENERAL.label) ?? GENERAL;
 
   for (const course of ordered) {
     const cat = course.category ?? null;

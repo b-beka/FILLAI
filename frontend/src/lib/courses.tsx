@@ -14,7 +14,7 @@ interface CoursesState {
   loading: boolean;
   loaded: boolean; // список получен с сервера; пустой courses без этого флага ничего не значит
   pending: Pending | null;
-  reload: () => Promise<void>;
+  reload: () => Promise<Course[]>; // свежий список, чтобы не ждать перерисовки
   generate: (topic: string, level: Level, files?: { name: string; content: string }[]) => Promise<string | null>;
   dismissError: () => void;
 }
@@ -32,12 +32,14 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
     setLoaded(false);
     if (!user) {
       setCourses([]);
-      return;
+      return [];
     }
     setLoading(true);
     try {
-      setCourses(await api.myCourses());
+      const list = await api.myCourses();
+      setCourses(list);
       setLoaded(true);
+      return list;
     } finally {
       setLoading(false);
     }

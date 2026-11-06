@@ -1,6 +1,8 @@
 import type { Course } from './api';
 import { isNested } from './layout';
-import type { SphereGroup } from './tree';
+import type { NodeStyles } from './nodeStyle';
+import type { Positions } from './preferences';
+import { buildTree, type SphereGroup } from './tree';
 
 export type MenuKind = 'sphere' | 'subtopic' | 'course';
 
@@ -71,4 +73,30 @@ export function nameMatches(typed: string, name: string): boolean {
   const norm = (v: string) => v.replace(/[\s ]+/g, ' ').trim().toLowerCase();
   const a = norm(typed);
   return a.length > 0 && a === norm(name);
+}
+
+// Узлы графа по списку курсов: сферы, вложенные подтемы и курсы. Тот же состав, что рисует page.tsx
+function liveNodeIds(courses: Course[]): Set<string> {
+  const ids = new Set<string>();
+  for (const sp of buildTree(courses)) {
+    ids.add(`sp-${sp.key}`);
+    for (const st of sp.subtopics) {
+      if (isNested(sp, st)) ids.add(`st-${st.key}`);
+      for (const c of st.courses) ids.add(`c-${c.id}`);
+    }
+  }
+  return ids;
+}
+
+// После удаления: позиции и цвета узлов sp-/st-/c-, которых уже нет в дереве оставшихся курсов, убираются.
+// Это и опустевшая сфера, и подтема, потерявшая второй курс. Прочие ключи (me, pending) не трогаем
+export function pruneStale(courses: Course[], positions: Positions, nodeStyles: NodeStyles) {
+  const live = liveNodeIds(courses);
+  const keep = <T,>(map: Record<string, T>) => {
+    const kept = Object.entries(map).filter(([k]) => !/^(sp|st|c)-/.test(k) || live.has(k));
+    return { map: kept.length === Object.keys(map).length ? map : Object.fromEntries(kept), changed: kept.length !== Object.keys(map).length };
+  };
+  const p = keep(positions);
+  const s = keep(nodeStyles);
+  return { positions: p.map, nodeStyles: s.map, changed: p.changed || s.changed };
 }

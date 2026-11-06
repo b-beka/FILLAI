@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Course } from './api';
 import { buildTree } from './tree';
-import { confirmCopy, menuFor, nameMatches, pluralCourses } from './nodeMenu';
+import { confirmCopy, menuFor, nameMatches, pluralCourses, pruneStale } from './nodeMenu';
 
 const cat = (id: string, label: string, parent?: { id: string; label: string }) => ({ id, label, icon: 'book', parent: parent ? { id: parent.id, label: parent.label, icon: 'book' } : null });
 const course = (id: string, n: number, category: Course['category']): Course => ({
@@ -119,5 +119,43 @@ describe('nameMatches', () => {
     expect(nameMatches('Програм', 'Программирование')).toBe(false);
     expect(nameMatches('', '')).toBe(false);
     expect(nameMatches('Большая   сфера', 'большая сфера')).toBe(true);
+  });
+});
+
+describe('pruneStale', () => {
+  const solid = { type: 'solid' as const, color: '#112233' };
+  const at = { x: 1, y: 2 };
+  const all = [
+    course('a', 1, cat('py', 'Python', prog)),
+    course('b', 2, cat('py', 'Python', prog)),
+    course('c', 3, cat('js', 'JavaScript', prog)),
+  ];
+  const keys = { me: at, 'sp-p': at, 'st-py': at, 'c-a': at, 'c-b': at, 'c-c': at, 'st-js': at, 'sp-gone': at, 'c-gone': at, 'st-gone': at, pending: at };
+
+  it('ничего не меняет, пока все узлы на месте', () => {
+    const r = pruneStale(all, { me: at, 'sp-p': at, 'st-py': at, 'c-a': at }, { 'sp-p': solid });
+    expect(r.changed).toBe(false);
+  });
+
+  it('убирает сферу, подтему и курсы, которых больше нет, и оставляет me и pending', () => {
+    const r = pruneStale(all, keys, { 'sp-gone': solid, 'st-gone': solid, 'c-gone': solid, 'sp-p': solid });
+    expect(Object.keys(r.positions).sort()).toEqual(['c-a', 'c-b', 'c-c', 'me', 'pending', 'sp-p', 'st-py'].sort());
+    expect(Object.keys(r.nodeStyles)).toEqual(['sp-p']);
+    expect(r.changed).toBe(true);
+  });
+
+  it('последний курс сферы уносит позицию и цвет сферы', () => {
+    const r = pruneStale([all[2]], keys, { 'sp-p': solid });
+    expect(r.positions['sp-p']).toBeDefined(); // сфера Программирование ещё жива: в ней курс c
+    const none = pruneStale([], { 'sp-p': at, 'c-c': at }, { 'sp-p': solid, 'c-c': solid });
+    expect(none.positions).toEqual({});
+    expect(none.nodeStyles).toEqual({});
+  });
+
+  it('подтема, в которой остался один курс, теряет узел st-', () => {
+    const r = pruneStale([all[0], all[2]], keys, { 'st-py': solid });
+    expect(r.positions['st-py']).toBeUndefined();
+    expect(r.nodeStyles['st-py']).toBeUndefined();
+    expect(r.positions['c-a']).toBeDefined();
   });
 });
