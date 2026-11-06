@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { POSITIONS_LIMIT } from './layout';
-import { canSend, clearUnsaved, failureKind, fitsKeepalive, parseUnsaved, retryDelay, serializeUnsaved, unsavedFor, planLogin, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, sanitize, toRemotePatch, type Prefs } from './preferences';
+import { canSend, clearUnsaved, failureKind, fitsKeepalive, parseUnsaved, retryDelay, serializeUnsaved, unsavedFor, planLogin, clearOnLogout, scopeDirty, tracksDirty, DEFAULT_PREFS, EMPTY_QUEUE, keepLocalChanges, mergePreferences, queueChange, sanitize, toRemotePatch, type Prefs } from './preferences';
 
 const local = (p: Partial<Prefs> = {}): Prefs => ({ ...DEFAULT_PREFS, ...p });
 
@@ -181,5 +181,60 @@ describe('fitsKeepalive', () => {
   it('большое тело идёт обычным fetch', () => {
     expect(fitsKeepalive('{"a":1}')).toBe(true);
     expect(fitsKeepalive('x'.repeat(30000))).toBe(false);
+  });
+});
+
+describe('nodeStyles', () => {
+  const red = { type: 'solid' as const, color: '#ff0000' };
+  const blue = { type: 'solid' as const, color: '#0000ff' };
+
+  it('sanitize отбрасывает неверные цвета и держит предел', () => {
+    expect(sanitize({ nodeStyles: { a: red, b: { type: 'solid', color: 'red' } as never } }).nodeStyles).toEqual({ a: red });
+    const many = Object.fromEntries(Array.from({ length: 205 }, (_, i) => [`n${i}`, red]));
+    expect(Object.keys(sanitize({ nodeStyles: many }).nodeStyles)).toHaveLength(200);
+    expect(sanitize(null).nodeStyles).toEqual({});
+  });
+
+  it('аккаунт важнее, отсутствующий ключ оставляет локальные, пустой очищает', () => {
+    const mine = local({ nodeStyles: { a: red } });
+    expect(mergePreferences(mine, { node_styles: { b: blue } }, false).nodeStyles).toEqual({ b: blue });
+    expect(mergePreferences(mine, {}, false).nodeStyles).toEqual({ a: red });
+    expect(mergePreferences(mine, { node_styles: {} }, false).nodeStyles).toEqual({});
+    expect(mergePreferences(mine, { node_styles: { b: { type: 'solid', color: 'zzz' } } as never }, false).nodeStyles).toEqual({});
+  });
+
+  it('смена пользователя очищает чужие цвета', () => {
+    const mine = local({ nodeStyles: { a: red } });
+    expect(mergePreferences(mine, null, true).nodeStyles).toEqual({});
+    expect(mergePreferences(mine, { node_styles: { b: blue } }, true).nodeStyles).toEqual({ b: blue });
+  });
+
+  it('toRemotePatch: пустая карта уходит как {}', () => {
+    expect(toRemotePatch({ nodeStyles: { a: red } })).toEqual({ node_styles: { a: red } });
+    expect(toRemotePatch({ nodeStyles: {} })).toEqual({ node_styles: {} });
+    expect(toRemotePatch({ theme: 'dark' })).not.toHaveProperty('node_styles');
+  });
+
+  it('анонимные цвета в аккаунт не уходят, правка при входе уходит', () => {
+    const mine = local({ nodeStyles: { a: red } });
+    expect(planLogin(mine, {}, false, new Set()).send).not.toHaveProperty('nodeStyles');
+    expect(planLogin(mine, { node_styles: { b: blue } }, false, new Set()).send).not.toHaveProperty('nodeStyles');
+    expect(planLogin(mine, { node_styles: { b: blue } }, false, new Set<keyof Prefs>(['nodeStyles'])).send).toMatchObject({ nodeStyles: { a: red } });
+  });
+
+  it('несохранённые цвета помнятся за владельцем, а после выхода стираются', () => {
+    const raw = serializeUnsaved('a', new Set<keyof Prefs>(['nodeStyles']));
+    expect([...unsavedFor(parseUnsaved(raw), 'a')]).toEqual(['nodeStyles']);
+    expect(unsavedFor(parseUnsaved(raw), 'b').size).toBe(0);
+    const store = new Map([['fill-prefs-unsaved', raw!]]);
+    clearUnsaved({ removeItem: (k) => void store.delete(k) });
+    expect(store.size).toBe(0);
+  });
+
+  it('выход очищает позиции и цвета', () => {
+    const left = clearOnLogout(local({ positions: { a: { x: 1, y: 1 } }, nodeStyles: { a: red }, theme: 'dark' }));
+    expect(left).toMatchObject({ positions: {}, nodeStyles: {}, theme: 'dark' });
+    const same = local({ theme: 'dark' });
+    expect(clearOnLogout(same)).toBe(same);
   });
 });

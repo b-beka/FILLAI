@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { api, ApiError, tokens, type RemotePrefs } from './api';
 import { useAuth } from './auth';
 import { POSITIONS_LIMIT } from './layout';
+import { cleanStyles, type NodeStyles } from './nodeStyle';
 
 export const THEMES = [
   { id: 'silver', label: 'Серебро', swatch: 'linear-gradient(125deg, #303030, #6a6a6a 50%, #303030)' },
@@ -20,10 +21,11 @@ export interface Prefs {
   glassBlur: number;
   graphMode: GraphMode;
   positions: Positions;
+  nodeStyles: NodeStyles;
 }
 export type PrefsUpdate = Partial<Prefs>;
 
-export const DEFAULT_PREFS: Prefs = { theme: 'silver', glassBlur: 20, graphMode: 'free', positions: {} };
+export const DEFAULT_PREFS: Prefs = { theme: 'silver', glassBlur: 20, graphMode: 'free', positions: {}, nodeStyles: {} };
 export const BLUR_MIN = 0;
 export const BLUR_MAX = 40;
 
@@ -61,6 +63,7 @@ export function sanitize(raw: Partial<Prefs> | null | undefined): Prefs {
     glassBlur: cleanBlur(r.glassBlur, DEFAULT_PREFS.glassBlur),
     graphMode: isMode(r.graphMode) ? r.graphMode : DEFAULT_PREFS.graphMode,
     positions: cleanPositions(r.positions),
+    nodeStyles: cleanStyles(r.nodeStyles),
   };
 }
 
@@ -68,13 +71,17 @@ export function sanitize(raw: Partial<Prefs> | null | undefined): Prefs {
 // удалённое не стирает локальное. userChanged — вошёл другой человек: чужие позиции не берём
 export function mergePreferences(local: Partial<Prefs> | null, remote: RemotePrefs | null | undefined, userChanged: boolean): Prefs {
   const base = sanitize(local);
-  if (userChanged) base.positions = {};
+  if (userChanged) {
+    base.positions = {};
+    base.nodeStyles = {};
+  }
   const r = remote ?? {};
   return {
     theme: isTheme(r.theme) ? r.theme : base.theme,
     glassBlur: isNum(r.glass_blur) ? cleanBlur(r.glass_blur, base.glassBlur) : base.glassBlur,
     graphMode: isMode(r.graph_mode) ? r.graph_mode : base.graphMode,
     positions: r.positions && typeof r.positions === 'object' ? cleanPositions(r.positions) : base.positions,
+    nodeStyles: r.node_styles && typeof r.node_styles === 'object' ? cleanStyles(r.node_styles) : base.nodeStyles,
   };
 }
 
@@ -85,6 +92,8 @@ export function toRemotePatch(p: PrefsUpdate): RemotePrefs {
   if (p.glassBlur !== undefined) out.glass_blur = p.glassBlur;
   if (p.graphMode !== undefined) out.graph_mode = p.graphMode;
   if (p.positions !== undefined) out.positions = p.positions;
+  // Как и позиции: пустая карта цветов уходит как {} и очищает аккаунт
+  if (p.nodeStyles !== undefined) out.node_styles = p.nodeStyles;
   return out;
 }
 
@@ -123,7 +132,7 @@ export function scopeDirty(dirty: ReadonlySet<keyof Prefs>, prevUserId: string |
 
 // Первое слияние с аккаунтом: что показать и что отправить.
 // Тема, размытие, режим: аккаунт важнее, свои значения уходят, только если в аккаунте пусто или человек их менял сам.
-// Позиции из браузера в аккаунт не отправляются, кроме правок этого человека в момент входа
+// Позиции и цвета из браузера в аккаунт не отправляются, кроме правок этого человека в момент входа
 export function planLogin(
   local: Prefs,
   remote: RemotePrefs | null | undefined,
@@ -136,11 +145,13 @@ export function planLogin(
   if (dirty.has('glassBlur') || remote?.glass_blur === undefined) send.glassBlur = next.glassBlur;
   if (dirty.has('graphMode') || remote?.graph_mode === undefined) send.graphMode = next.graphMode;
   if (dirty.has('positions')) send.positions = next.positions;
+  // Цвета из браузера в аккаунт тоже не отправляются, кроме правок этого человека в момент входа
+  if (dirty.has('nodeStyles')) send.nodeStyles = next.nodeStyles;
   return { next, send };
 }
 
 // Поля, которые не удалось сохранить в аккаунте, переживают перезагрузку: запись помечена владельцем
-const PREF_FIELDS: readonly (keyof Prefs)[] = ['theme', 'glassBlur', 'graphMode', 'positions'];
+const PREF_FIELDS: readonly (keyof Prefs)[] = ['theme', 'glassBlur', 'graphMode', 'positions', 'nodeStyles'];
 
 export interface Unsaved {
   owner: string;
@@ -165,6 +176,11 @@ export function unsavedFor(u: Unsaved | null, userId: string): Set<keyof Prefs> 
 
 export function serializeUnsaved(owner: string, fields: ReadonlySet<keyof Prefs>): string | null {
   return fields.size ? JSON.stringify({ owner, fields: [...fields] }) : null;
+}
+
+// Выход убирает позиции и цвета, оставшиеся в браузере: следующий человек их не увидит и не отправит
+export function clearOnLogout(p: Prefs): Prefs {
+  return Object.keys(p.positions).length || Object.keys(p.nodeStyles).length ? { ...p, positions: {}, nodeStyles: {} } : p;
 }
 
 // Выход стирает запись о несохранённом: иначе при повторном входе очищенные выходом позиции ушли бы в аккаунт как сброс
@@ -381,7 +397,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       try {
         localStorage.setItem(OWNER_KEY, user.id);
       } catch {}
-      // Чего нет в аккаунте или что менял сам человек, отправляем; анонимные позиции не отправляем
+      // Чего нет в аккаунте или что менял сам человек, отправляем; анонимные позиции и цвета не отправляем
       dirty.current = new Set();
       if (Object.keys(missing).length) {
         pending.current = queueChange(pending.current, user.id, missing);
@@ -406,7 +422,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         owner = localStorage.getItem(OWNER_KEY);
         localStorage.removeItem(OWNER_KEY);
       } catch {}
-      if (owner && Object.keys(prefsRef.current.positions).length) commit({ ...prefsRef.current, positions: {} });
+      if (owner) {
+        const cleared = clearOnLogout(prefsRef.current);
+        if (cleared !== prefsRef.current) commit(cleared);
+      }
     }
   }, [user, loading, commit, schedule, clearRetry]);
 

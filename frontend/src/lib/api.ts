@@ -1,4 +1,5 @@
 // Клиент для FastAPI-бэкенда (см. backend/app/routers и backend/app/main.py)
+import type { NodeStyle } from './nodeStyle';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
 const TOKEN_KEY = 'access_token';
 const REFRESH_KEY = 'refresh_token';
@@ -18,12 +19,13 @@ export interface User {
   preferences?: RemotePrefs | null;
 }
 
-// Настройки в аккаунте (имена полей как на бэкенде); positions: null сбрасывает позиции
+// Настройки в аккаунте (имена полей как на бэкенде); positions и node_styles: null сбрасывают поле
 export interface RemotePrefs {
   theme?: string;
   glass_blur?: number;
   graph_mode?: string;
   positions?: Record<string, { x: number; y: number }> | null;
+  node_styles?: Record<string, NodeStyle> | null;
 }
 
 export interface Lesson {
