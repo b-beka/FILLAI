@@ -9,7 +9,7 @@ import SearchBar from '@/components/SearchBar';
 import TrainingPanel from '@/components/TrainingPanel';
 import NodeMenu, { type MenuItem } from '@/components/NodeMenu';
 import ConfirmDelete from '@/components/ConfirmDelete';
-import { api, type Level, type Skills } from '@/lib/api';
+import { api, ApiError, type Level, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { iconFor } from '@/lib/course';
@@ -71,6 +71,10 @@ function Home() {
   const visible = useMemo(() => courses.slice(0, MAX_COURSES), [courses]);
   const selected = visible.find((c) => c.id === selectedId) ?? null;
   const tree = useMemo(() => buildTree(visible), [visible]);
+  // Удаление затрагивает все курсы сферы, а не только 24 видимых: окно считает по полному списку
+  const fullTree = useMemo(() => buildTree(courses), [courses]);
+  const coursesRef = useRef(courses);
+  coursesRef.current = courses;
   const hasPending = !!pending;
   const layout = useMemo(() => radialLayout(tree, hasPending ? ['pending'] : []), [tree, hasPending]);
   const homes = useMemo(() => homePoints(layout.positions, prefs.positions, prefs.graphMode), [layout, prefs.positions, prefs.graphMode]);
@@ -83,7 +87,15 @@ function Home() {
   const performDelete = async (t: NodeMenuTarget) => {
     try {
       if (t.kind === 'course' || t.categoryId === null) {
-        for (const c of t.courses) await api.deleteCourse(c.id);
+        // После частичного сбоя часть курсов уже удалена: повтор берёт только оставшиеся, а 404 считает удалением
+        const left = new Set(coursesRef.current.map((c) => c.id));
+        for (const c of t.courses.filter((c) => left.has(c.id))) {
+          try {
+            await api.deleteCourse(c.id);
+          } catch (e) {
+            if (!(e instanceof ApiError && e.status === 404)) throw e;
+          }
+        }
       } else {
         await api.deleteCategory(t.categoryId);
       }
@@ -102,6 +114,8 @@ function Home() {
     setDeleting(null);
     // Удаление уже прошло: сбой перезагрузки окну не показываем, повторное удаление дало бы 404
     await reload().catch(() => {});
+    // Узла, с которого открывали меню, больше нет: фокус на строку поиска
+    document.querySelector<HTMLElement>('.search input')?.focus();
   };
 
   // Тема, введённая до входа в аккаунт (см. /login?topic=)
@@ -242,7 +256,7 @@ function Home() {
   // Правый клик, долгое нажатие и клавиша меню. В режимах уровней меню нет; у me и pending его нет совсем
   const contextOf = (id: string) => {
     if (levelsOpen) return undefined;
-    const target = menuFor(id, tree);
+    const target = menuFor(id, fullTree);
     return target
       ? (at: Point) => {
           menuOpener.current = document.activeElement; // граф сфокусировал узел до вызова

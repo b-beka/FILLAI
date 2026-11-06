@@ -67,6 +67,8 @@ export function confirmCopy(t: NodeMenuTarget): { title: string; button: string 
 
 // Ввод названия сферы: пробелы по краям и регистр не важны, пустое не совпадает
 export function nameMatches(typed: string, name: string): boolean {
-  const a = typed.trim().toLowerCase();
-  return a.length > 0 && a === name.trim().toLowerCase();
+  // Любые серии пробелов, включая неразрывные, считаются одним пробелом
+  const norm = (v: string) => v.replace(/[\s ]+/g, ' ').trim().toLowerCase();
+  const a = norm(typed);
+  return a.length > 0 && a === norm(name);
 }

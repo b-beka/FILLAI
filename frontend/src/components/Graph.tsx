@@ -432,10 +432,15 @@ export function LivingGraph({
     const r = el.getBoundingClientRect();
     n.onContext(at ?? { x: r.left + r.width / 2, y: r.top + r.height / 2 });
   };
+  // Правый клик посреди левого перетаскивания: отпускаем узел, а не оставляем его в руке под меню
+  const endDrag = () => {
+    if (drag.current) window.dispatchEvent(new PointerEvent('pointerup'));
+  };
   const contextMenu = (n: GraphNode) => (e: React.MouseEvent<HTMLElement>) => {
     if (!n.onContext || n.faded || level) return;
     e.preventDefault();
     e.stopPropagation();
+    endDrag();
     // От клавиши координат курсора нет: pointerType пустой или клик в (0, 0)
     const type = (e.nativeEvent as PointerEvent).pointerType;
     const fromKeyboard = type === '' || (e.clientX === 0 && e.clientY === 0);
@@ -445,6 +450,7 @@ export function LivingGraph({
     if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return;
     if (!n.onContext) return;
     e.preventDefault();
+    endDrag();
     openContext(n, e.currentTarget, null);
   };
   const click = (n: GraphNode) => () => {
@@ -523,8 +529,8 @@ export function LivingGraph({
               onPointerLeave={() => setHover((h) => (h === n.id ? null : h))}
               aria-label={n.hint ?? n.label}
               aria-hidden={n.faded || undefined}
-              aria-disabled={!n.onClick || undefined}
-              tabIndex={n.onClick && !n.faded ? undefined : -1}
+              aria-disabled={(!n.onClick && !n.onContext) || undefined}
+              tabIndex={(n.onClick || n.onContext) && !n.faded ? undefined : -1}
               title={n.hint ?? n.label}
               className={`node node-in graph-fade group pointer-events-auto absolute touch-none flex items-center justify-center rounded-full ${
                 dragging ? 'cursor-grabbing' : n.onClick ? 'cursor-pointer' : level ? 'cursor-default' : 'cursor-grab'

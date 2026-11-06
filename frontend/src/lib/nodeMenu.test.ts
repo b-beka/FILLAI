@@ -75,6 +75,15 @@ describe('nodeIds', () => {
   });
 });
 
+describe('полное дерево', () => {
+  it('сфера считает все курсы, а не только видимые', () => {
+    const all = Array.from({ length: 30 }, (_, i) => course(`x${i}`, 1 + (i % 9), cat('py', 'Python', prog)));
+    const m = menuFor('sp-p', buildTree(all))!;
+    expect(m.courses).toHaveLength(30);
+    expect(confirmCopy(m).title).toBe('Удалить сферу и 30 курсов?');
+  });
+});
+
 describe('pluralCourses', () => {
   it.each([
     [1, 'курс'], [2, 'курса'], [4, 'курса'], [5, 'курсов'], [11, 'курсов'], [12, 'курсов'], [14, 'курсов'],
@@ -109,5 +118,6 @@ describe('nameMatches', () => {
     expect(nameMatches('  программирование ', 'Программирование')).toBe(true);
     expect(nameMatches('Програм', 'Программирование')).toBe(false);
     expect(nameMatches('', '')).toBe(false);
+    expect(nameMatches('Большая   сфера', 'большая сфера')).toBe(true);
   });
 });

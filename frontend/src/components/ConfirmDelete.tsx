@@ -19,6 +19,7 @@ export default function ConfirmDelete({ target, returnFocus, onCancel, onConfirm
   const [error, setError] = useState<string | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const alive = useRef(true);
+  const sending = useRef(false); // двойной Enter или клик не должен отправить удаление дважды
   const sphere = target.kind === 'sphere';
   const copy = confirmCopy(target);
   const ready = !sphere || nameMatches(typed, target.label);
@@ -42,7 +43,8 @@ export default function ConfirmDelete({ target, returnFocus, onCancel, onConfirm
   }, [error]);
 
   const confirm = async () => {
-    if (busy || !ready) return;
+    if (busy || !ready || sending.current) return;
+    sending.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -51,6 +53,8 @@ export default function ConfirmDelete({ target, returnFocus, onCancel, onConfirm
       if (!alive.current) return;
       setError(e instanceof Error && e.message ? e.message : 'Не удалось удалить. Попробуйте ещё раз.');
       setBusy(false);
+    } finally {
+      sending.current = false;
     }
   };
 
