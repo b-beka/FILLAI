@@ -32,6 +32,16 @@ describe('mergePreferences', () => {
     expect(mergePreferences({ glassBlur: Number.NaN }, null, false).glassBlur).toBe(DEFAULT_PREFS.glassBlur);
   });
 
+  it('glassRefraction ограничивается 0-100, по умолчанию 60', () => {
+    expect(DEFAULT_PREFS.glassRefraction).toBe(60);
+    expect(mergePreferences(local({ glassRefraction: 150 }), null, false).glassRefraction).toBe(100);
+    expect(mergePreferences(local({ glassRefraction: -5 }), null, false).glassRefraction).toBe(0);
+    expect(mergePreferences(local({ glassRefraction: 10 }), { glass_refraction: 35 }, false).glassRefraction).toBe(35);
+    expect(mergePreferences(local({ glassRefraction: 10 }), { glass_refraction: 999 }, false).glassRefraction).toBe(100);
+    expect(mergePreferences({ glassRefraction: Number.NaN }, null, false).glassRefraction).toBe(60);
+    expect(mergePreferences(local({ glassRefraction: 10 }), {}, false).glassRefraction).toBe(10);
+  });
+
   it('смена пользователя очищает positions', () => {
     const positions = { a: { x: 1, y: 2 } };
     expect(mergePreferences(local({ positions }), null, true).positions).toEqual({});
@@ -53,6 +63,7 @@ describe('mergePreferences', () => {
 describe('toRemotePatch', () => {
   it('переводит имена полей', () => {
     expect(toRemotePatch({ glassBlur: 8, graphMode: 'free' })).toEqual({ glass_blur: 8, graph_mode: 'free' });
+    expect(toRemotePatch({ glassRefraction: 0 })).toEqual({ glass_refraction: 0 });
   });
 
   it('сброс позиций уходит как пустой объект, а не null', () => {
@@ -74,6 +85,10 @@ describe('несохранённые поля', () => {
     expect([...unsavedFor(u, 'a')].sort()).toEqual(['positions', 'theme']);
     expect(unsavedFor(u, 'b').size).toBe(0);
     expect(unsavedFor(null, 'a').size).toBe(0);
+  });
+
+  it('несохранённое преломление переживает перезагрузку', () => {
+    expect([...unsavedFor(parseUnsaved(serializeUnsaved('a', new Set(['glassRefraction'] as const))), 'a')]).toEqual(['glassRefraction']);
   });
 
   it('пустое множество стирает запись, мусор игнорируется', () => {
@@ -167,6 +182,15 @@ describe('правки до первого слияния', () => {
     expect(withRemote.next.theme).toBe('light');
     expect(withRemote.send).not.toHaveProperty('theme');
     expect(planLogin(mine, {}, false, d()).send.theme).toBe('glass');
+  });
+
+  it('преломление: аккаунт важнее, при пустом аккаунте или своей правке уходит своё', () => {
+    const mine = local({ glassRefraction: 20 });
+    const withRemote = planLogin(mine, { glass_refraction: 80 }, false, d());
+    expect(withRemote.next.glassRefraction).toBe(80);
+    expect(withRemote.send).not.toHaveProperty('glassRefraction');
+    expect(planLogin(mine, {}, false, d()).send.glassRefraction).toBe(20);
+    expect(planLogin(mine, { glass_refraction: 80 }, false, d('glassRefraction')).send.glassRefraction).toBe(20);
   });
 
   it('правка того же пользователя при входе сохраняется и отправляется', () => {

@@ -23,6 +23,7 @@ export interface User {
 export interface RemotePrefs {
   theme?: string;
   glass_blur?: number;
+  glass_refraction?: number;
   graph_mode?: string;
   positions?: Record<string, { x: number; y: number }> | null;
   node_styles?: Record<string, NodeStyle> | null;

@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useState, type ReactNode } from 'react';
 import Sidebar from './Sidebar';
+import GlassFilter from './GlassFilter';
 import { Icon } from './Icons';
 import { AuthProvider } from '@/lib/auth';
 import { CoursesProvider } from '@/lib/courses';
@@ -14,6 +15,8 @@ export default function Shell({ children }: { children: ReactNode }) {
   return (
     <AuthProvider>
       <PreferencesProvider>
+      {/* Фильтр преломления для темы «Стекло» */}
+      <GlassFilter />
       <CoursesProvider>
         <div className="flex h-dvh overflow-hidden">
           <Suspense>

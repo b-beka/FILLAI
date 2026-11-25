@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import PageFrame, { ghostButton } from '@/components/PageFrame';
 import { useAuth } from '@/lib/auth';
-import { BLUR_MAX, BLUR_MIN, THEMES, usePreferences, type GraphMode } from '@/lib/preferences';
+import { BLUR_MAX, BLUR_MIN, REFRACTION_MAX, REFRACTION_MIN, THEMES, usePreferences, type GraphMode } from '@/lib/preferences';
+import { browserRefracts } from '@/lib/glass';
 
 const MODES: { id: GraphMode; label: string; hint: string }[] = [
   { id: 'free', label: 'Свободный', hint: 'Узлы остаются там, куда вы их поставили.' },
@@ -41,6 +42,9 @@ export default function SettingsPage() {
   const { user, loading, logout } = useAuth();
   const { prefs, update, saveError } = usePreferences();
   const [cleared, setCleared] = useState(false);
+  // Поддержку узнаём только в браузере: на сервере разметка должна совпасть
+  const [refracts, setRefracts] = useState(true);
+  useEffect(() => setRefracts(browserRefracts()), []);
   const hasPositions = Object.keys(prefs.positions).length > 0;
 
   return (
@@ -88,6 +92,34 @@ export default function SettingsPage() {
               />
               <output htmlFor="glass-blur" className="w-10 text-right text-sm font-light tabular-nums text-ink">
                 {prefs.glassBlur}
+              </output>
+            </div>
+          </Row>
+        )}
+        {prefs.theme === 'glass' && (
+          <Row
+            label="Преломление"
+            hint={
+              refracts
+                ? 'Насколько края стекла изгибают фон. Заметнее при небольшом размытии. 0 выключает.'
+                : 'Насколько края стекла изгибают фон. В этом браузере работает только размытие: преломление есть в Chrome и Edge.'
+            }
+            htmlFor="glass-refraction"
+          >
+            <div className="flex items-center gap-3">
+              <input
+                id="glass-refraction"
+                type="range"
+                min={REFRACTION_MIN}
+                max={REFRACTION_MAX}
+                step={1}
+                value={prefs.glassRefraction}
+                onChange={(e) => update({ glassRefraction: Number(e.target.value) })}
+                aria-valuetext={prefs.glassRefraction === 0 ? 'выключено' : `${prefs.glassRefraction} из 100`}
+                className="w-48 accent-[rgb(var(--ink))]"
+              />
+              <output htmlFor="glass-refraction" className="w-10 text-right text-sm font-light tabular-nums text-ink">
+                {prefs.glassRefraction}
               </output>
             </div>
           </Row>

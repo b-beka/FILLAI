@@ -19,15 +19,18 @@ export type Positions = Record<string, { x: number; y: number }>;
 export interface Prefs {
   theme: Theme;
   glassBlur: number;
+  glassRefraction: number;
   graphMode: GraphMode;
   positions: Positions;
   nodeStyles: NodeStyles;
 }
 export type PrefsUpdate = Partial<Prefs>;
 
-export const DEFAULT_PREFS: Prefs = { theme: 'silver', glassBlur: 20, graphMode: 'free', positions: {}, nodeStyles: {} };
+export const DEFAULT_PREFS: Prefs = { theme: 'silver', glassBlur: 20, glassRefraction: 60, graphMode: 'free', positions: {}, nodeStyles: {} };
 export const BLUR_MIN = 0;
 export const BLUR_MAX = 40;
+export const REFRACTION_MIN = 0;
+export const REFRACTION_MAX = 100;
 
 const PREFS_KEY = 'fill-prefs';
 const OWNER_KEY = 'fill-prefs-owner';
@@ -41,6 +44,11 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 
 function cleanBlur(v: unknown, fallback: number): number {
   return isNum(v) ? Math.min(BLUR_MAX, Math.max(BLUR_MIN, Math.round(v))) : fallback;
+}
+
+// 0 выключает преломление
+function cleanRefraction(v: unknown, fallback: number): number {
+  return isNum(v) ? Math.min(REFRACTION_MAX, Math.max(REFRACTION_MIN, Math.round(v))) : fallback;
 }
 
 // Оставляет только конечные координаты и не больше POSITIONS_LIMIT узлов (как проверяет бэкенд)
@@ -61,6 +69,7 @@ export function sanitize(raw: Partial<Prefs> | null | undefined): Prefs {
   return {
     theme: isTheme(r.theme) ? r.theme : DEFAULT_PREFS.theme,
     glassBlur: cleanBlur(r.glassBlur, DEFAULT_PREFS.glassBlur),
+    glassRefraction: cleanRefraction(r.glassRefraction, DEFAULT_PREFS.glassRefraction),
     graphMode: isMode(r.graphMode) ? r.graphMode : DEFAULT_PREFS.graphMode,
     positions: cleanPositions(r.positions),
     nodeStyles: cleanStyles(r.nodeStyles),
@@ -79,6 +88,7 @@ export function mergePreferences(local: Partial<Prefs> | null, remote: RemotePre
   return {
     theme: isTheme(r.theme) ? r.theme : base.theme,
     glassBlur: isNum(r.glass_blur) ? cleanBlur(r.glass_blur, base.glassBlur) : base.glassBlur,
+    glassRefraction: isNum(r.glass_refraction) ? cleanRefraction(r.glass_refraction, base.glassRefraction) : base.glassRefraction,
     graphMode: isMode(r.graph_mode) ? r.graph_mode : base.graphMode,
     positions: r.positions && typeof r.positions === 'object' ? cleanPositions(r.positions) : base.positions,
     nodeStyles: r.node_styles && typeof r.node_styles === 'object' ? cleanStyles(r.node_styles) : base.nodeStyles,
@@ -90,6 +100,7 @@ export function toRemotePatch(p: PrefsUpdate): RemotePrefs {
   const out: RemotePrefs = {};
   if (p.theme !== undefined) out.theme = p.theme;
   if (p.glassBlur !== undefined) out.glass_blur = p.glassBlur;
+  if (p.glassRefraction !== undefined) out.glass_refraction = p.glassRefraction;
   if (p.graphMode !== undefined) out.graph_mode = p.graphMode;
   if (p.positions !== undefined) out.positions = p.positions;
   // Как и позиции: пустая карта цветов уходит как {} и очищает аккаунт
@@ -131,7 +142,7 @@ export function scopeDirty(dirty: ReadonlySet<keyof Prefs>, prevUserId: string |
 }
 
 // Первое слияние с аккаунтом: что показать и что отправить.
-// Тема, размытие, режим: аккаунт важнее, свои значения уходят, только если в аккаунте пусто или человек их менял сам.
+// Тема, размытие, преломление, режим: аккаунт важнее, свои значения уходят, только если в аккаунте пусто или человек их менял сам.
 // Позиции и цвета из браузера в аккаунт не отправляются, кроме правок этого человека в момент входа
 export function planLogin(
   local: Prefs,
@@ -143,6 +154,7 @@ export function planLogin(
   const send: PrefsUpdate = {};
   if (dirty.has('theme') || remote?.theme === undefined) send.theme = next.theme;
   if (dirty.has('glassBlur') || remote?.glass_blur === undefined) send.glassBlur = next.glassBlur;
+  if (dirty.has('glassRefraction') || remote?.glass_refraction === undefined) send.glassRefraction = next.glassRefraction;
   if (dirty.has('graphMode') || remote?.graph_mode === undefined) send.graphMode = next.graphMode;
   if (dirty.has('positions')) send.positions = next.positions;
   // Цвета из браузера в аккаунт тоже не отправляются, кроме правок этого человека в момент входа
@@ -151,7 +163,7 @@ export function planLogin(
 }
 
 // Поля, которые не удалось сохранить в аккаунте, переживают перезагрузку: запись помечена владельцем
-const PREF_FIELDS: readonly (keyof Prefs)[] = ['theme', 'glassBlur', 'graphMode', 'positions', 'nodeStyles'];
+const PREF_FIELDS: readonly (keyof Prefs)[] = ['theme', 'glassBlur', 'glassRefraction', 'graphMode', 'positions', 'nodeStyles'];
 
 export interface Unsaved {
   owner: string;
@@ -225,7 +237,7 @@ function writeLocal(p: Prefs) {
   } catch {}
 }
 
-// Тема и размытие на <html>: от них зависит весь CSS
+// Тема и размытие на <html>: от них зависит весь CSS. Преломление включает GlassFilter
 function applyToDocument(p: Prefs) {
   const el = document.documentElement;
   el.dataset.theme = p.theme;
