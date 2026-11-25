@@ -10,6 +10,7 @@ from app.db_models import Course, Enrollment, CourseModule, Lesson, Tag, Categor
 from app.schemas import CourseCreate, CourseUpdate, CourseResponse, CategoryResponse
 from app.auth import get_current_user
 from app.db_models import User
+from app.services.titles import clean_title
 
 security = HTTPBearer(auto_error=False)
 
@@ -176,7 +177,7 @@ def create_course(
 ):
     """Create a new course (teachers/orgs)"""
     db_course = Course(
-        title=payload.title,
+        title=clean_title(payload.title),
         description=payload.description,
         category_id=payload.category_id,
         format=payload.format,
@@ -210,7 +211,7 @@ def create_course(
         for module_idx, module_data in enumerate(payload.modules):
             db_module = CourseModule(
                 course_id=db_course.id,
-                title=module_data.title,
+                title=clean_title(module_data.title),
                 description=module_data.description,
                 order=module_data.order or module_idx,
             )
@@ -222,7 +223,7 @@ def create_course(
                 for lesson_idx, lesson_data in enumerate(module_data.lessons):
                     db_lesson = Lesson(
                         module_id=db_module.id,
-                        title=lesson_data.title,
+                        title=clean_title(lesson_data.title),
                         content=lesson_data.content,
                         duration_minutes=lesson_data.duration_minutes,
                         order=lesson_data.order or lesson_idx,

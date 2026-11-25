@@ -96,7 +96,6 @@ from openai import APITimeoutError
 
 # Общий срок генерации курса, секунд
 COURSE_TIMEOUT_SECONDS = float(os.getenv("COURSE_TIMEOUT_SECONDS", "600"))
-from app.services.titles import clean_title
 from app.agents.course_coordinator import CourseCoordinator
 from app.agents.grading_agent import ExerciseGradingAgent
 from app.agents.assistant_agent import PersonalAssistantAgent
@@ -106,6 +105,7 @@ from app.routers import auth, courses, progress, discussions, users, payment
 from app.dependencies import check_generation_limit, increment_generation_count
 from app.database import get_db
 from app.db_models import User
+from app.services.titles import clean_title
 from fastapi import Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session

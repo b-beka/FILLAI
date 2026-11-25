@@ -16,6 +16,16 @@ from app.services.titles import clean_title
         ("Цвет 🎨 и свет", "Цвет и свет"),
         ("Модуль 1 🎨", "Модуль 1"),
         ("👨‍🎨 Дизайнер", "Дизайнер"),
+        ("A → B", "A → B"),
+        ("⌀10", "⌀10"),
+        ("Adobe® Photoshop®", "Adobe® Photoshop®"),
+        ("Windows™", "Windows™"),
+        ("▶ Старт", "Старт"),
+        ("Урок 3D-моделирования", "Урок 3D-моделирования"),
+        ("Module 3D printing", "Module 3D printing"),
+        ("Урок 1С", "Урок 1С"),
+        ("Привет 👋!", "Привет!"),
+        ("می‌خواهم", "می‌خواهم"),
     ],
 )
 def test_clean_title(raw, expected):

@@ -19,6 +19,14 @@ describe('cleanTitle', () => {
   it('эмодзи посреди текста без двойного пробела', () => {
     expect(cleanTitle('Цвет 🎨 и свет')).toBe('Цвет и свет');
   });
+  it('символы и ключевые слова с цифрами не трогает', () => {
+    for (const t of ['A → B', '⌀10', 'Adobe® Photoshop®', 'Windows™', 'Урок 3D-моделирования', 'Module 3D printing', 'Урок 1С', 'می‌خواهم']) expect(cleanTitle(t)).toBe(t);
+  });
+  it('«▶ Старт» и «Привет 👋!»', () => {
+    expect(cleanTitle('▶ Старт')).toBe('Старт');
+    expect(cleanTitle('Привет 👋!')).toBe('Привет!');
+    expect(cleanTitle('👨‍🎨 Дизайнер')).toBe('Дизайнер');
+  });
   it('пустой результат даёт исходник без эмодзи', () => {
     expect(cleanTitle('Модуль 1 🎨')).toBe('Модуль 1');
   });

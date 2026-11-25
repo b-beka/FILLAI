@@ -6,6 +6,10 @@ import json
 import os
 
 
+_FALLBACK_MODULES = ["Основы", "Практика", "Углубление", "Применение", "Проекты", "Итоги"]
+_FALLBACK_LESSONS = ["Знакомство с темой", "Первые шаги"]
+
+
 class CourseStructureAgent:
     """Агент, отвечающий за создание структуры курса"""
     
@@ -121,11 +125,11 @@ class CourseStructureAgent:
         return {
             "modules": [
                 {
-                    "title": "Введение",
-                    "description": "Вводный модуль курса",
+                    "title": _FALLBACK_MODULES[i % len(_FALLBACK_MODULES)],
+                    "description": "Базовый модуль курса",
                     "lessons": [
                         {
-                            "title": "Знакомство",
+                            "title": _FALLBACK_LESSONS[j % len(_FALLBACK_LESSONS)],
                             "type": "interactive_tutor",
                             "content": "Содержание урока",
                             "duration_minutes": 30
