@@ -9,6 +9,8 @@ module.exports = {
         line: 'rgb(var(--line) / <alpha-value>)',
         ink: 'rgb(var(--ink) / <alpha-value>)',
         muted: 'rgb(var(--muted) / <alpha-value>)',
+        'panel-ink': 'rgb(var(--panel-ink) / <alpha-value>)',
+        'panel-on': 'rgb(var(--panel-on) / <alpha-value>)',
         field: 'rgb(var(--field) / <alpha-value>)',
         'field-ink': 'rgb(var(--field-ink) / <alpha-value>)',
       },

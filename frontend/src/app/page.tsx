@@ -586,7 +586,7 @@ function Home() {
         return <ConfirmDelete target={live} returnFocus={menuOpener.current} onCancel={() => setDeleting(null)} onConfirm={() => performDelete(live)} />;
       })()}
       {notice && (
-        <div role="status" className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-white" style={{ bottom: u(180), gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(16), maxWidth: u(676) }}>
+        <div role="status" className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-panel-ink" style={{ bottom: u(180), gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(16), maxWidth: u(676) }}>
           <span className="font-light">{notice}</span>
           <button onClick={() => setNotice(null)} aria-label="Закрыть" className="shrink-0 hover:opacity-70">
             <Icon name="close" size={u(18)} />
@@ -597,7 +597,7 @@ function Home() {
       {!aiReady && !pending?.error && (
         <div
           role="status"
-          className="panel absolute left-1/2 -translate-x-1/2 text-white"
+          className="panel absolute left-1/2 -translate-x-1/2 text-panel-ink"
           style={{ bottom: u(180), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(15), maxWidth: u(676) }}
         >
           <p>Генерация курсов выключена: не задан ключ AI.</p>
@@ -610,7 +610,7 @@ function Home() {
       {pending?.error && (
         <div
           role="alert"
-          className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-white"
+          className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-panel-ink"
           style={{ bottom: u(180), gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(16), maxWidth: u(676) }}
         >
           <span className="font-light">{pending.error}</span>

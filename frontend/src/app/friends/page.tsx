@@ -36,11 +36,11 @@ export default function FriendsPage() {
         <LivingGraph nodes={NODES} edges={EDGES} />
       </Stage>
       <div
-        className="panel absolute left-1/2 -translate-x-1/2 text-center text-white"
+        className="panel absolute left-1/2 -translate-x-1/2 text-center text-panel-ink"
         style={{ bottom: u(100), width: u(560), borderRadius: u(24), padding: `${u(18)} ${u(24)}`, fontSize: u(17) }}
       >
         <p className="font-normal">Друзья скоро появятся</p>
-        <p className="font-light text-white/80" style={{ marginTop: u(6), fontSize: u(15) }}>
+        <p className="font-light text-panel-ink/80" style={{ marginTop: u(6), fontSize: u(15) }}>
           А пока поделитесь курсом по ссылке — кнопка в панели курса на графе.
         </p>
       </div>

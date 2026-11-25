@@ -7,14 +7,14 @@ import { button } from '@/components/PageFrame';
 import { useAuth } from '@/lib/auth';
 
 const field =
-  'w-full rounded-full bg-black/25 px-5 py-3 font-light text-white outline-none ring-1 ring-white/15 placeholder:text-white/45 focus:ring-white/60';
+  'w-full rounded-full bg-panel-ink/10 px-5 py-3 font-light text-panel-ink outline-none ring-1 ring-panel-ink/15 placeholder:text-panel-ink/45 focus:ring-panel-ink/60';
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block pl-4 text-xs font-light text-white/75">{label}</span>
+      <span className="mb-1.5 block pl-4 text-xs font-light text-panel-ink/75">{label}</span>
       {children}
-      {hint && <span className="mt-1 block pl-4 text-xs font-light text-white/55">{hint}</span>}
+      {hint && <span className="mt-1 block pl-4 text-xs font-light text-panel-ink/55">{hint}</span>}
     </label>
   );
 }
@@ -66,12 +66,12 @@ function LoginForm() {
 
   return (
     <div className="flex h-full items-center justify-center overflow-y-auto px-4 py-10">
-      <form onSubmit={submit} className="panel w-full max-w-sm rounded-[30px] p-8 text-white" noValidate={false}>
+      <form onSubmit={submit} className="panel w-full max-w-sm rounded-[30px] p-8 text-panel-ink" noValidate={false}>
         <div className="mb-6 flex items-center gap-4">
           <Logo size={52} />
           <div>
             <p className="text-2xl font-light tracking-wide">FILL AI</p>
-            <p className="text-sm font-light text-white/75">Вместе к большему</p>
+            <p className="text-sm font-light text-panel-ink/75">Вместе к большему</p>
           </div>
         </div>
 
@@ -83,7 +83,7 @@ function LoginForm() {
               role="tab"
               aria-selected={mode === m}
               onClick={() => switchMode(m)}
-              className={`rounded-full py-2 text-sm transition ${mode === m ? 'bg-white/90 text-[#202020]' : 'font-light text-white/80 hover:text-white'}`}
+              className={`rounded-full py-2 text-sm transition ${mode === m ? 'bg-panel-ink/90 text-panel-on' : 'font-light text-panel-ink/80 hover:text-panel-ink'}`}
             >
               {m === 'login' ? 'Вход' : 'Регистрация'}
             </button>
@@ -141,17 +141,17 @@ function LoginForm() {
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
                 aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-white/70 hover:text-white"
+                className="absolute right-4 top-1/2 -translate-y-1/2 text-panel-ink/70 hover:text-panel-ink"
               >
                 <Icon name={showPassword ? 'eyeOff' : 'eye'} size={20} />
               </button>
             </span>
           </Field>
-          {capsLock && <p className="pl-4 text-xs text-white/80">Включён Caps Lock</p>}
+          {capsLock && <p className="pl-4 text-xs text-panel-ink/80">Включён Caps Lock</p>}
         </div>
 
         {error && (
-          <p role="alert" className="mt-4 rounded-2xl bg-black/25 px-4 py-2.5 text-sm text-white">
+          <p role="alert" className="mt-4 rounded-2xl bg-panel-ink/10 px-4 py-2.5 text-sm text-panel-ink">
             {error}
           </p>
         )}

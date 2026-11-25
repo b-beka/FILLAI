@@ -102,7 +102,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 </li>
               ))}
               {!pending && courses.length === 0 && (
-                <li className="font-light text-muted/70" style={{ paddingLeft: u(27), paddingTop: u(18), fontSize: u(16), lineHeight: 1.5 }}>
+                <li className="font-light text-muted" style={{ paddingLeft: u(27), paddingTop: u(18), fontSize: u(16), lineHeight: 1.5 }}>
                   Здесь появятся ваши темы
                 </li>
               )}
@@ -130,7 +130,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             )}
           </div>
           {help && (
-            <div className="panel absolute bottom-full right-3 z-10 mb-3 w-72 rounded-2xl p-5 text-sm leading-relaxed text-white">
+            <div className="panel absolute bottom-full right-3 z-10 mb-3 w-72 rounded-2xl p-5 text-sm leading-relaxed text-panel-ink">
               <p className="mb-2 font-medium">Как пользоваться</p>
               <p className="font-light">
                 Напишите тему в строке «Изучить» — FILL AI соберёт мини-курс: конспект, видео, задания и тест. Каждая тема становится веткой

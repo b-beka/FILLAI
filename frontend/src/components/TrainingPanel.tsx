@@ -46,7 +46,7 @@ export default function TrainingPanel({
         <line x1={(from ?? anchor).x} y1={(from ?? anchor).y} x2={edgeX} y2={anchor.y} stroke="var(--edge)" strokeWidth={6} strokeLinecap="round" />
       </svg>
       <section
-        className="training-panel panel node-in pointer-events-auto absolute flex flex-col text-white"
+        className="training-panel panel node-in pointer-events-auto absolute flex flex-col text-panel-ink"
         style={{
           left: u(STAGE.ox + left + W / 2),
           top: u(STAGE.oy + top + H / 2),
@@ -64,7 +64,7 @@ export default function TrainingPanel({
           {title}
         </h2>
         {subtitle && (
-          <p className="truncate text-center font-light text-white/70" style={{ fontSize: u(14), marginTop: u(4) }} title={subtitle}>
+          <p className="truncate text-center font-light text-panel-ink/70" style={{ fontSize: u(14), marginTop: u(4) }} title={subtitle}>
             {subtitle}
           </p>
         )}
@@ -87,7 +87,7 @@ export default function TrainingPanel({
               onClick={a.onClick}
               title={a.label}
               aria-label={a.label}
-              className={`node flex items-center justify-center rounded-full transition hover:brightness-110 ${a.active ? 'ring-2 ring-white/80' : ''}`}
+              className={`node flex items-center justify-center rounded-full transition hover:brightness-110 ${a.active ? 'ring-2 ring-panel-ink/80' : ''}`}
               style={{ width: u(30), height: u(30) }}
             >
               <Icon name={a.icon} size={u(17)} strokeWidth={1.6} />

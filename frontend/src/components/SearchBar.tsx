@@ -55,10 +55,10 @@ export default function SearchBar({
       <div className="relative">
         {menu && (
           <div
-            className="panel absolute bottom-full right-0 text-white"
+            className="panel absolute bottom-full right-0 text-panel-ink"
             style={{ marginBottom: u(14), width: u(320), borderRadius: u(24), padding: u(20), fontSize: u(16) }}
           >
-            <p className="font-light text-white/80" style={{ marginBottom: u(10) }}>
+            <p className="font-light text-panel-ink/80" style={{ marginBottom: u(10) }}>
               Уровень
             </p>
             <div className="flex flex-wrap" style={{ gap: u(8), marginBottom: u(18) }}>
@@ -67,18 +67,18 @@ export default function SearchBar({
                   type="button"
                   key={l.id}
                   onClick={() => setLevel(l.id)}
-                  className={`rounded-full border transition ${level === l.id ? 'border-white bg-white text-[#202020]' : 'border-white/50 hover:border-white'}`}
+                  className={`rounded-full border transition ${level === l.id ? 'border-panel-ink bg-panel-ink text-panel-on' : 'border-panel-ink/50 hover:border-panel-ink'}`}
                   style={{ padding: `${u(6)} ${u(14)}` }}
                 >
                   {l.label}
                 </button>
               ))}
             </div>
-            <button type="button" onClick={() => fileInput.current?.click()} className="flex items-center font-light hover:text-white" style={{ gap: u(10) }}>
+            <button type="button" onClick={() => fileInput.current?.click()} className="flex items-center font-light hover:text-panel-ink" style={{ gap: u(10) }}>
               <Icon name="clip" size={u(20)} /> Прикрепить материалы (.txt, .md)
             </button>
             {files.length > 0 && (
-              <ul className="font-light text-white/80" style={{ marginTop: u(10), fontSize: u(14) }}>
+              <ul className="font-light text-panel-ink/80" style={{ marginTop: u(10), fontSize: u(14) }}>
                 {files.map((f) => (
                   <li key={f.name} className="truncate">
                     {f.name}

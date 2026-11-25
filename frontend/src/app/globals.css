@@ -9,6 +9,8 @@
   --line: 70 70 70;          /* #464646 разделители */
   --ink: 255 255 255;        /* текст */
   --muted: 140 140 140;      /* подписи «Запросы» */
+  --panel-ink: 255 255 255;  /* текст на панелях */
+  --panel-on: 32 32 32;      /* текст на заливке цвета panel-ink */
   --field: 217 217 217;      /* #d9d9d9 строка «Изучить» */
   --field-ink: 32 32 32;
   --canvas: linear-gradient(125deg, #303030 0%, #353535 22%, #5e5e5e 48%, #6a6a6a 55%, #4a4a4a 72%, #303030 100%);
@@ -36,7 +38,7 @@
   --side: 17 17 17;
   --line: 44 44 44;
   --ink: 236 236 236;
-  --muted: 120 120 120;
+  --muted: 160 160 160;      /* на #111 7.2:1, на панели #262626 5.8:1 */
   --field: 38 38 38;
   --field-ink: 236 236 236;
   --canvas: #0e0e0e;         /* плоский фон без луча */
@@ -61,14 +63,16 @@
   --line: 220 220 220;
   --ink: 32 32 32;
   --danger: #b3261e;
-  --muted: 150 150 150;
+  --muted: 100 100 100;      /* на сайдбаре #f5f5f5 5.4:1, на холсте #e3e3e3 4.6:1, на панели #f4f4f4 5.4:1 */
+  --panel-ink: 32 32 32;
+  --panel-on: 255 255 255;
   --field: 255 255 255;
   --field-ink: 32 32 32;
   --canvas: #e3e3e3;         /* плоский фон без луча */
-  --node: #5f5f5f;           /* сплошной, белый текст около 6.8:1 */
+  --node: #5f5f5f;           /* сплошной, белый текст 6.4:1 */
   --node-ink: #ffffff;
   --edge: #ffffff;
-  --panel: #4a4a4a;          /* панели с белым текстом, около 8.9:1 */
+  --panel: #f4f4f4;          /* светлая панель, текст #202020 14.8:1 */
   --canvas-flat: #e3e3e3;
   --ring-1: #cfcfcf;
   --ring-2: #dcdcdc;
@@ -151,6 +155,7 @@ body {
 /* Тёмная и светлая: фон главной плоский, без луча и параллакса, без свечения заряда строки */
 :root[data-theme='dark'] .bg-canvas::before,
 :root[data-theme='light'] .bg-canvas::before {
+  background: none;
   transform: none;
   transition: none;
 }
@@ -161,11 +166,6 @@ body {
 :root[data-theme='dark'] .search-field::after,
 :root[data-theme='light'] .search-field::after {
   box-shadow: 0 0 0 calc(2 * var(--u)) var(--edge);
-}
-
-/* Светлая: плашка уровня с тёмным текстом остаётся светлой и плоской */
-:root[data-theme='light'] .level-bar {
-  background: #d2d2d2;
 }
 
 /* Серебро: белая подпись на светло-серой панели даёт контраст 2.8:1, на тёмной плашке около 10:1 */
