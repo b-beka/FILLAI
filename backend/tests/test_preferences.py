@@ -40,6 +40,16 @@ def test_glass_blur_bounds(client, auth_headers):
     assert client.patch(URL, json={"glass_blur": 40}, headers=auth_headers).status_code == 200
 
 
+def test_glass_refraction_bounds(client, auth_headers):
+    assert client.patch(URL, json={"glass_refraction": 101}, headers=auth_headers).status_code == 422
+    assert client.patch(URL, json={"glass_refraction": -1}, headers=auth_headers).status_code == 422
+    assert client.patch(URL, json={"glass_refraction": 0}, headers=auth_headers).status_code == 200
+    r = client.patch(URL, json={"glass_refraction": 100}, headers=auth_headers)
+    assert r.status_code == 200
+    assert r.json()["glass_refraction"] == 100
+    assert _raw(client, auth_headers, '{"glass_refraction": NaN}').status_code == 422
+
+
 def test_graph_mode(client, auth_headers):
     assert client.patch(URL, json={"graph_mode": "free"}, headers=auth_headers).status_code == 200
     assert client.patch(URL, json={"graph_mode": "fixed"}, headers=auth_headers).status_code == 200
@@ -115,7 +125,7 @@ def test_position_key_length(client, auth_headers):
 
 
 def test_null_only_allowed_for_positions(client, auth_headers):
-    for f in ("theme", "glass_blur", "graph_mode"):
+    for f in ("theme", "glass_blur", "glass_refraction", "graph_mode"):
         assert client.patch(URL, json={f: None}, headers=auth_headers).status_code == 422, f
     assert client.patch(URL, json={"positions": None}, headers=auth_headers).status_code == 200
 

@@ -63,6 +63,8 @@ class PreferencesUpdate(BaseModel):
     """Частичное обновление настроек: непереданные поля не меняются"""
     theme: Optional[Literal["silver", "dark", "light", "glass"]] = None
     glass_blur: Optional[int] = Field(None, ge=0, le=40)
+    # Сила преломления стекла: 0 выключает эффект
+    glass_refraction: Optional[int] = Field(None, ge=0, le=100)
     graph_mode: Optional[Literal["free", "fixed"]] = None
     positions: Optional[Dict[Annotated[str, StringConstraints(max_length=128)], NodePosition]] = None
     node_styles: Optional[Dict[Annotated[str, StringConstraints(max_length=128)], NodeStyle]] = None
@@ -70,7 +72,7 @@ class PreferencesUpdate(BaseModel):
     @model_validator(mode="after")
     def _no_null_except_positions(self):
         # Явный null допустим только для positions и node_styles (сброс)
-        for f in ("theme", "glass_blur", "graph_mode"):
+        for f in ("theme", "glass_blur", "glass_refraction", "graph_mode"):
             if f in self.model_fields_set and getattr(self, f) is None:
                 raise ValueError(f"{f} не может быть null")
         return self
