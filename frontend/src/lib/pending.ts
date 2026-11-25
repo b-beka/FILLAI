@@ -5,6 +5,7 @@ export interface PendingRecord {
   topic: string;
   level: Level;
   startedAt: number; // мс, Date.now() на момент отправки
+  knownIds?: string[]; // курсы, что уже были: чужая вкладка или старый курс не примем за результат
 }
 
 export interface StorageLike {
@@ -15,7 +16,7 @@ export interface StorageLike {
 
 export const POLL_MS = 15_000; // как часто спрашиваем список курсов после перезагрузки
 export const GIVE_UP_MS = 600_000; // 10 минут: дальше ждать бессмысленно
-const SKEW_MS = 10_000; // запас на расхождение часов клиента и сервера
+const SKEW_MS = 2_000; // запас на расхождение часов клиента и сервера
 const LEVELS = ['beginner', 'intermediate', 'advanced'];
 const key = (userId: string) => `fillai.pending.${userId}`;
 
@@ -37,7 +38,7 @@ export function loadPending(s: StorageLike, userId: string): PendingRecord | nul
     if (!raw) return null;
     const v = JSON.parse(raw);
     if (typeof v?.topic !== 'string' || !LEVELS.includes(v?.level) || typeof v?.startedAt !== 'number' || !Number.isFinite(v.startedAt)) return null;
-    return { topic: v.topic, level: v.level, startedAt: v.startedAt };
+    return { topic: v.topic, level: v.level, startedAt: v.startedAt, knownIds: Array.isArray(v.knownIds) ? v.knownIds.filter((x: unknown) => typeof x === 'string') : [] };
   } catch {
     return null;
   }
@@ -51,7 +52,9 @@ export type Decision = { kind: 'waiting' } | { kind: 'ready'; id: string } | { k
 // Появился ли курс, созданный после старта; если нет, не вышел ли срок
 export function decide(rec: PendingRecord, courses: { id: string; created_at: string }[], now: number): Decision {
   let best: { id: string; at: number } | null = null;
+  const known = new Set(rec.knownIds ?? []);
   for (const c of courses) {
+    if (known.has(c.id)) continue;
     const at = created(c.created_at);
     if (Number.isFinite(at) && at >= rec.startedAt - SKEW_MS && (!best || at > best.at)) best = { id: c.id, at };
   }

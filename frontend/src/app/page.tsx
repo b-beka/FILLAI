@@ -253,7 +253,8 @@ function Home() {
   // Вход в уровни снимает выбор курса (перетаскивание клик не вызывает)
   const enterLevels = (next: (v: Levels) => Levels) => {
     if (!user) {
-      if (!authLoading) setLoginAsk({ next: '/?levels=1' });
+      if (authLoading) setNotice('Секунду…');
+      else setLoginAsk({ next: '/?levels=1' });
       return;
     }
     setLevels(next);
@@ -300,7 +301,8 @@ function Home() {
 
   const onSubmit = async (t: string, level: Level, files: { name: string; content: string }[], from: DOMRect | null) => {
     if (!user) {
-      if (!authLoading) setLoginAsk({ topic: t });
+      if (authLoading) setNotice('Секунду…');
+      else setLoginAsk({ topic: t });
       return;
     }
     setLoginAsk(null);

@@ -22,9 +22,13 @@ from app.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
     timedelta
 )
+import logging
+from app.services.user_errors import BAD_RESET_TOKEN, BAD_VERIFY_TOKEN, EMAIL_SEND_FAILED
 from app.services.email_service import send_verification_email, send_password_reset_email
 from datetime import datetime
 import os
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -271,9 +275,10 @@ async def verify_email(token: str, db: Session = Depends(get_db)):
     except HTTPException:
         raise
     except Exception as e:
+        logger.warning("Ошибка (verification token): %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid or expired verification token: {str(e)}"
+            detail=BAD_VERIFY_TOKEN
         )
 
 
@@ -322,9 +327,10 @@ async def reset_password(token: str, new_password: str, db: Session = Depends(ge
     except HTTPException:
         raise
     except Exception as e:
+        logger.warning("Ошибка (reset token): %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid or expired reset token: {str(e)}"
+            detail=BAD_RESET_TOKEN
         )
 
 
@@ -339,8 +345,9 @@ async def resend_verification_email(current_user: User = Depends(get_current_use
         await send_verification_email(current_user.email, verification_token)
         return {"message": "Verification email sent"}
     except Exception as e:
+        logger.warning("Ошибка (verification email): %s", e, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to send verification email: {str(e)}"
+            detail=EMAIL_SEND_FAILED
         )
 

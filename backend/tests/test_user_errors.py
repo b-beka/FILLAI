@@ -73,3 +73,43 @@ def test_generate_module_test_without_key(monkeypatch):
     req = main.ModuleTestRequest(course_title='c', course_difficulty='beginner', module_title='m', module_description='d', lessons=[])
     res = asyncio.run(main.generate_module_test(req))
     assert res.error == ue.NOT_CONFIGURED
+
+
+def test_bad_tokens_return_plain_russian(client, monkeypatch):
+    from app.routers import auth as auth_router
+
+    def boom(*_a, **_k):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(auth_router, 'verify_verification_token', boom)
+    monkeypatch.setattr(auth_router, 'verify_password_reset_token', boom)
+    r = client.post('/api/auth/verify-email', params={'token': 'x'})
+    assert r.status_code == 400 and r.json()['detail'] == ue.BAD_VERIFY_TOKEN
+    r = client.post('/api/auth/reset-password', params={'token': 'x', 'new_password': 'password123'})
+    assert r.status_code == 400 and r.json()['detail'] == ue.BAD_RESET_TOKEN
+
+
+def test_resend_failure_hides_exception(client, auth_headers, test_user, db, monkeypatch):
+    from app.routers import auth as auth_router
+
+    async def boom(*_a, **_k):
+        raise RuntimeError(SECRET)
+
+    test_user.email_verified = False
+    db.commit()
+    monkeypatch.setattr(auth_router, 'send_verification_email', boom)
+    r = client.post('/api/auth/resend-verification', headers=auth_headers)
+    assert r.status_code == 500
+    assert r.json()['detail'] == ue.EMAIL_SEND_FAILED
+
+
+def test_checkout_failure_hides_exception(client, auth_headers, monkeypatch):
+    from app.routers import payment
+
+    async def boom(*_a, **_k):
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(payment.cloudpayment_client, 'create_widget_url', boom)
+    r = client.post('/api/payment/create-checkout-session', headers=auth_headers, json={'plan': 'monthly'})
+    assert SECRET not in r.text
+    assert r.json()['error'] == ue.PAYMENT_FAILED

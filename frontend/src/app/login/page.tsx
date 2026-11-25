@@ -19,6 +19,16 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
+function safeNext(next: string | null | undefined): string {
+  if (!next || !next.startsWith('/') || next.includes('\\')) return '/';
+  try {
+    const url = new URL(next, window.location.origin);
+    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : '/';
+  } catch {
+    return '/';
+  }
+}
+
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
@@ -35,9 +45,8 @@ function LoginForm() {
   const [error, setError] = useState('');
 
   const topic = params?.get('topic');
-  // next принимаем только как путь внутри сайта: «//host» и «https://…» уводили бы на чужой адрес
-  const next = params?.get('next');
-  const destination = topic ? `/?topic=${encodeURIComponent(topic)}` : next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  // next принимаем только как путь внутри сайта: разбираем адрес и сверяем происхождение (отсекает «//host», «/\host», «https://…»)
+  const destination = topic ? `/?topic=${encodeURIComponent(topic)}` : safeNext(params?.get('next'));
 
   // Уже вошли — на страницу входа незачем
   useEffect(() => {

@@ -42,3 +42,9 @@ def user_message(exc: BaseException, kind: str) -> str:
     if 'api key' in text or 'authentication' in text or ('model' in text and ('not found' in text or 'does not exist' in text)):
         return NOT_CONFIGURED
     return generic(kind)
+
+BAD_VERIFY_TOKEN = 'Ссылка подтверждения недействительна или устарела. Запросите новое письмо.'
+BAD_RESET_TOKEN = 'Ссылка для сброса пароля недействительна или устарела. Запросите новую.'
+EMAIL_SEND_FAILED = 'Не удалось отправить письмо. Попробуйте ещё раз через минуту.'
+PAYMENT_FAILED = 'Не удалось начать оплату. Попробуйте ещё раз позже.'
+PAYMENT_WEBHOOK_FAILED = 'Не удалось обработать платёж.'

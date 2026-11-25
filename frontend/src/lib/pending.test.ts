@@ -23,11 +23,12 @@ function memory() {
 
 const rec: PendingRecord = { topic: 'логарифмы', level: 'beginner', startedAt: 1_000_000 };
 
+
 describe('хранение незавершённой генерации', () => {
   it('сохраняет и читает по пользователю', () => {
     const s = memory();
     savePending(s, 'u1', rec);
-    expect(loadPending(s, 'u1')).toEqual(rec);
+    expect(loadPending(s, 'u1')).toEqual({ ...rec, knownIds: [] });
     expect(loadPending(s, 'u2')).toBeNull();
     clearPending(s, 'u1');
     expect(loadPending(s, 'u1')).toBeNull();
@@ -76,6 +77,19 @@ describe('решение при опросе', () => {
   it('готовый курс важнее срока', () => {
     const late = c('x', new Date(rec.startedAt + 5000).toISOString());
     expect(decide(rec, [late], at(GIVE_UP_MS + 5000))).toEqual({ kind: 'ready', id: 'x' });
+  });
+  it('курс, который уже был при старте, не принимается', () => {
+    const r = { ...rec, knownIds: ['old'] };
+    const old = c('old', new Date(rec.startedAt + 5000).toISOString());
+    expect(decide(r, [old], at(20_000))).toEqual({ kind: 'waiting' });
+    const fresh = c('fresh', new Date(rec.startedAt + 5000).toISOString());
+    expect(decide(r, [old, fresh], at(20_000))).toEqual({ kind: 'ready', id: 'fresh' });
+  });
+  it('созданный раньше старта больше чем на 2 с не принимается', () => {
+    const early = c('e', new Date(rec.startedAt - 3000).toISOString());
+    expect(decide(rec, [early], at(20_000))).toEqual({ kind: 'waiting' });
+    const near = c('n', new Date(rec.startedAt - 1500).toISOString());
+    expect(decide(rec, [near], at(20_000))).toEqual({ kind: 'ready', id: 'n' });
   });
   it('опрос раз в 15 секунд', () => expect(POLL_MS).toBe(15_000));
 });

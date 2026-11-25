@@ -13,6 +13,8 @@ from app.services.cloudpayment_client import cloudpayment_client
 
 logger = logging.getLogger(__name__)
 
+from app.services.user_errors import PAYMENT_FAILED, PAYMENT_WEBHOOK_FAILED
+
 router = APIRouter(prefix="/api/payment", tags=["payment"])
 
 # Pricing configuration from ENV
@@ -124,7 +126,7 @@ async def create_checkout_session(
         logger.error(f"Error creating checkout session: {e}")
         return CheckoutSessionResponse(
             success=False,
-            error=str(e),
+            error=PAYMENT_FAILED,
             is_mock=cloudpayment_client.is_mock_mode()
         )
 
@@ -214,7 +216,7 @@ async def payment_webhook(
         raise
     except Exception as e:
         logger.error(f"Webhook error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=PAYMENT_WEBHOOK_FAILED)
 
 
 @router.post("/mock-success")

@@ -9,6 +9,7 @@ interface Pending {
   topic: string;
   level: Level;
   startedAt: number;
+  knownIds?: string[];
   error?: string;
   resumed?: boolean; // найдено после перезагрузки: запроса в этой вкладке уже нет
 }
@@ -42,6 +43,10 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState<string | null>(null);
   const inflight = useRef(false); // запрос идёт в этой вкладке: опрашивать не нужно
   const lastFiles = useRef<Files>([]);
+  const coursesRef = useRef<Course[]>([]);
+  coursesRef.current = courses;
+  const ownerRef = useRef(userId); // чей сейчас аккаунт: ответ прошлого аккаунта состояние не трогает
+  const prevUser = useRef<string | null>(null);
 
   const reload = useCallback(async () => {
     setLoaded(false);
@@ -64,6 +69,20 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
     reload().catch(() => undefined);
   }, [reload]);
 
+  // Смена или выход из аккаунта: плашка, таймер и отметка вкладки чужого аккаунта не остаются
+  useEffect(() => {
+    const prev = prevUser.current;
+    if (prev && !userId) {
+      const s = store();
+      if (s) clearPending(s, prev);
+    }
+    prevUser.current = userId;
+    ownerRef.current = userId;
+    inflight.current = false;
+    setPending(null);
+    setReady(null);
+  }, [userId]);
+
   const forget = useCallback(() => {
     const s = store();
     if (s && userId) clearPending(s, userId);
@@ -71,7 +90,8 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
 
   const generate = useCallback(
     async (topic: string, level: Level, files: Files = []) => {
-      const rec: PendingRecord = { topic, level, startedAt: Date.now() };
+      const owner = userId;
+      const rec: PendingRecord = { topic, level, startedAt: Date.now(), knownIds: coursesRef.current.map((c) => c.id) };
       lastFiles.current = files;
       setReady(null);
       setPending(rec);
@@ -82,11 +102,13 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
         const res = await api.generate(topic, level, files);
         if (!res.success || !res.course) throw new Error(res.error || 'Не удалось собрать курс. Попробуйте ещё раз.');
         forget();
+        if (ownerRef.current !== owner) return null;
         await reload();
         setPending(null);
         return res.course.id;
       } catch (e) {
         forget();
+        if (ownerRef.current !== owner) return null;
         setPending({ ...rec, error: e instanceof Error ? e.message : 'Не удалось собрать курс. Попробуйте ещё раз.' });
         return null;
       } finally {
@@ -98,8 +120,23 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
 
   const retry = useCallback(async () => {
     if (!pending) return null;
+    // Сервер мог дособрать курс, пока человек смотрел на ошибку: сначала смотрим список, чтобы не собрать дубль
+    try {
+      const list = await api.myCourses();
+      const d = decide(pending, list, Date.now());
+      if (d.kind === 'ready') {
+        setCourses(list);
+        setLoaded(true);
+        forget();
+        setPending(null);
+        setReady(d.id);
+        return null;
+      }
+    } catch {
+      // список недоступен: собираем заново
+    }
     return generate(pending.topic, pending.level, lastFiles.current);
-  }, [pending, generate]);
+  }, [pending, generate, forget]);
 
   // Страницу перезагрузили, пока курс собирался: показываем ожидание и спрашиваем список, пока курс не появится
   useEffect(() => {
