@@ -7,7 +7,7 @@ import { button } from '@/components/PageFrame';
 import { useAuth } from '@/lib/auth';
 
 const field =
-  'w-full rounded-full bg-panel-ink/10 px-5 py-3 font-light text-panel-ink outline-none ring-1 ring-panel-ink/15 placeholder:text-panel-ink/45 focus:ring-panel-ink/60';
+  'w-full rounded-full bg-panel-inset px-5 py-3 font-light text-panel-ink outline-none ring-1 ring-panel-ink/15 placeholder:text-panel-ink/45 focus:ring-panel-ink/60';
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -151,7 +151,7 @@ function LoginForm() {
         </div>
 
         {error && (
-          <p role="alert" className="mt-4 rounded-2xl bg-panel-ink/10 px-4 py-2.5 text-sm text-panel-ink">
+          <p role="alert" className="mt-4 rounded-2xl bg-panel-inset px-4 py-2.5 text-sm text-panel-ink">
             {error}
           </p>
         )}
