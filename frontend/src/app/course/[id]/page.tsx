@@ -30,7 +30,7 @@ function CourseView() {
   const [error, setError] = useState('');
   // Прогресс с сервера: пройденные уроки и общее число
   const [serverProgress, setServerProgress] = useState<{ completed_lesson_ids: string[]; total_lessons: number } | null>(null);
-  const [notice, setNotice] = useState<'login' | 'private' | ''>('');
+  const [notice, setNotice] = useState<'login' | 'private' | 'failed' | ''>('');
   // Вкладки, которые уже открывали: они остаются смонтированными и скрытыми, чтобы не терять ответы и тест
   const [visited, setVisited] = useState<Set<string>>(new Set());
 
@@ -75,6 +75,7 @@ function CourseView() {
     }
     let alive = true;
     const total = modules.reduce((n, m) => n + m.lessons.length, 0);
+    // Не записан: прогресс ноль, запись — при первой отметке урока (403 обрабатывается там)
     const load = async () => {
       try {
         const p = await api.progress(course.id);
@@ -82,22 +83,14 @@ function CourseView() {
       } catch (e) {
         if (!alive) return;
         if (e instanceof ApiError && e.status === 401) return setNotice('login');
-        if (e instanceof ApiError && e.status === 404) {
-          try {
-            await api.enroll(course.id);
-            if (alive) setServerProgress({ completed_lesson_ids: [], total_lessons: total });
-          } catch (err) {
-            if (!alive) return;
-            setNotice(err instanceof ApiError && err.status === 401 ? 'login' : 'private');
-          }
-        }
+        if (e instanceof ApiError && e.status === 404) setServerProgress({ completed_lesson_ids: [], total_lessons: total });
       }
     };
     load();
     return () => {
       alive = false;
     };
-  }, [course, user, authLoading, modules]);
+  }, [course, user?.id, authLoading, modules]);
 
   const go = (next: { m?: number; tab?: string }) =>
     router.replace(`/course/${id}?m=${next.m ?? moduleIdx}&tab=${next.tab ?? tab}`, { scroll: false });
@@ -122,7 +115,7 @@ function CourseView() {
       }));
       setNotice('');
     } catch (e) {
-      setNotice(e instanceof ApiError && e.status === 401 ? 'login' : 'private');
+      setNotice(e instanceof ApiError ? (e.status === 401 ? 'login' : e.status === 403 ? 'private' : 'failed') : 'failed');
     }
   };
 
@@ -177,6 +170,12 @@ function CourseView() {
         </p>
       )}
 
+      {notice === 'failed' && (
+        <p role="alert" className="mb-5 rounded-2xl bg-black/25 px-4 py-3 text-sm ring-1 ring-white/15">
+          Не удалось сохранить, попробуйте ещё раз.
+        </p>
+      )}
+
       {modules.length > 1 && (
         <div className="mb-5 flex flex-wrap gap-2">
           {modules.map((m, i) => (
@@ -198,11 +197,13 @@ function CourseView() {
           <button
             key={t.id}
             role="tab"
+            id={`tab-${t.id}`}
+            aria-controls={`panel-${t.id}`}
             aria-selected={tab === t.id}
             aria-label={t.label}
             onClick={() => go({ tab: t.id })}
             className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full py-2 text-sm transition sm:flex-row sm:gap-2 sm:py-2.5 ${
-              tab === t.id ? 'bg-white/90 text-[#202020]' : 'font-light text-ink/80 hover:text-ink'
+              tab === t.id ? 'bg-white/90 text-[#202020]' : 'font-light text-ink'
             }`}
           >
             <Icon name={t.icon} size={18} />
@@ -219,8 +220,16 @@ function CourseView() {
             TABS.map((t) => {
               const active = m.id === mod.id && t.id === tab;
               if (!active && !visited.has(`${m.id}:${t.id}`)) return null;
+              // Видео не держим в фоне: иначе ролик играет скрытым. Остальные вкладки живут скрытыми
+              if (!active && t.id === 'video') return null;
               return (
-                <div key={`${m.id}:${t.id}`} hidden={!active}>
+                <div
+                  key={`${m.id}:${t.id}`}
+                  hidden={!active}
+                  role="tabpanel"
+                  id={active ? `panel-${t.id}` : undefined}
+                  aria-labelledby={active ? `tab-${t.id}` : undefined}
+                >
                   {t.id === 'video' ? (
                     <Videos lessons={m.lessons} />
                   ) : t.id === 'task' ? (

@@ -38,6 +38,19 @@ describe('память последнего места', () => {
     s.data['fillai:last:c1'] = JSON.stringify({ m: 1, tab: 'evil' });
     expect(loadLast(s, 'c1', 3)).toBeNull();
   });
+  it('убирает запись неверной формы и не пишет мусор', () => {
+    const data: Record<string, string> = { 'fillai:last:c1': JSON.stringify({ m: 9, tab: 'task' }) };
+    const s: KeyValueStore = {
+      getItem: (k) => data[k] ?? null,
+      setItem: (k, v) => void (data[k] = v),
+      removeItem: (k) => void delete data[k],
+    };
+    expect(loadLast(s, 'c1', 3)).toBeNull();
+    expect(data['fillai:last:c1']).toBeUndefined();
+    saveLast(s, 'c2', -1, 'task');
+    saveLast(s, 'c2', 1, 'evil');
+    expect(data['fillai:last:c2']).toBeUndefined();
+  });
   it('переживает испорченные данные и сбой хранилища', () => {
     const s = memory();
     s.data['fillai:last:c1'] = '{не json';

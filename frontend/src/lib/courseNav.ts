@@ -28,6 +28,7 @@ export function nextStep(moduleCount: number, m: number, tab: string): Step | nu
 export interface KeyValueStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
 
 const lastKey = (courseId: string) => `fillai:last:${courseId}`;
@@ -35,6 +36,8 @@ const lastKey = (courseId: string) => `fillai:last:${courseId}`;
 // Хранилище может быть недоступно (приватный режим) — тогда просто ничего не помним
 export function saveLast(store: KeyValueStore, courseId: string, m: number, tab: string): void {
   try {
+    // Мусор вместо места не пишем и старую запись убираем
+    if (!Number.isInteger(m) || m < 0 || !isTab(tab)) return store.removeItem?.(lastKey(courseId));
     store.setItem(lastKey(courseId), JSON.stringify({ m, tab }));
   } catch {}
 }
@@ -44,7 +47,11 @@ export function loadLast(store: KeyValueStore, courseId: string, moduleCount: nu
     const raw = store.getItem(lastKey(courseId));
     if (!raw) return null;
     const v = JSON.parse(raw);
-    if (!Number.isInteger(v?.m) || v.m < 0 || v.m >= moduleCount || !isTab(v?.tab)) return null;
+    if (!Number.isInteger(v?.m) || v.m < 0 || v.m >= moduleCount || !isTab(v?.tab)) {
+      // Запись неверной формы или вне курса больше не нужна
+      store.removeItem?.(lastKey(courseId));
+      return null;
+    }
     return { m: v.m, tab: v.tab };
   } catch {
     return null;
