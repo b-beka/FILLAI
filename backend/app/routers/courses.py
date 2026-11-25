@@ -249,6 +249,8 @@ def update_course(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not allowed")
 
     for field, value in payload.model_dump(exclude_unset=True).items():
+        if field == "title" and value is not None:
+            value = clean_title(value)
         setattr(course, field, value)
 
     db.commit()

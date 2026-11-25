@@ -7,12 +7,21 @@ const MOD = '[\\p{Regional_Indicator}\\u{1F3FB}-\\u{1F3FF}\\u{FE0E}\\u{FE0F}\\u{
 const EMOJI = new RegExp(`(?:${PICT}|${MOD})+(?:\\u200D(?:${PICT}|${MOD})+)*`, 'gu');
 const PREFIX = /^\s*(?:\d+\s*[.)](?!\d)\s*)?(?:(?:модуль|module|урок|lesson)\s*\d+(?![\p{L}\p{N}_])\s*[:.)\-—–]?\s*)?/iu;
 
+const ALNUM = /^[\p{L}\p{N}]$/u;
+
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 function stripEmoji(s: string): string {
-  let out = s.replace(EMOJI, '');
-  // пробел перед знаком препинания остаётся только от вырезанного эмодзи
-  if (out !== s) out = out.replace(/\s+([.,!?;:)\]»])/g, '$1');
+  // эмодзи между двумя буквами/цифрами даёт пробел, иначе слова слипнутся
+  let out = s.replace(EMOJI, (m, off: number) => {
+    const before = s.slice(0, off).slice(-1);
+    const after = s.charAt(off + m.length);
+    return ALNUM.test(before) && ALNUM.test(after) ? ' ' : '';
+  });
+  if (out !== s) {
+    // пробелы у скобок и перед знаками остаются только от вырезанного эмодзи
+    out = out.replace(/\s+([.,!?;:)\]»])/g, '$1').replace(/([(\[«])\s+/g, '$1');
+  }
   return squash(out);
 }
 

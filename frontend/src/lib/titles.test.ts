@@ -22,6 +22,11 @@ describe('cleanTitle', () => {
   it('символы и ключевые слова с цифрами не трогает', () => {
     for (const t of ['A → B', '⌀10', 'Adobe® Photoshop®', 'Windows™', 'Урок 3D-моделирования', 'Module 3D printing', 'Урок 1С', 'می‌خواهم']) expect(cleanTitle(t)).toBe(t);
   });
+  it('эмодзи между словами и у скобок', () => {
+    expect(cleanTitle('Дизайн🎨Курс')).toBe('Дизайн Курс');
+    expect(cleanTitle('Текст (👋 пример)')).toBe('Текст (пример)');
+    expect(cleanTitle('Текст (пример 👋)')).toBe('Текст (пример)');
+  });
   it('«▶ Старт» и «Привет 👋!»', () => {
     expect(cleanTitle('▶ Старт')).toBe('Старт');
     expect(cleanTitle('Привет 👋!')).toBe('Привет!');

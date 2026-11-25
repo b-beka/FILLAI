@@ -30,10 +30,19 @@ def _squash(s: str) -> str:
 
 
 def _strip_emoji(s: str) -> str:
-    out = _EMOJI.sub("", s or "")
+    s = s or ""
+
+    def repl(m: re.Match) -> str:
+        # эмодзи между двумя буквами/цифрами даёт пробел, иначе слова слипнутся
+        before = s[m.start() - 1] if m.start() > 0 else ""
+        after = s[m.end()] if m.end() < len(s) else ""
+        return " " if before and after and before.isalnum() and after.isalnum() else ""
+
+    out = _EMOJI.sub(repl, s)
     if out != s:
-        # пробел перед знаком препинания остаётся только от вырезанного эмодзи
+        # пробелы у скобок и перед знаками остаются только от вырезанного эмодзи
         out = re.sub(r"\s+([.,!?;:)\]»])", r"\1", out)
+        out = re.sub(r"([(\[«])\s+", r"\1", out)
     return _squash(out)
 
 
