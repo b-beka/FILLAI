@@ -40,10 +40,10 @@
   --field: 38 38 38;
   --field-ink: 236 236 236;
   --canvas: #0e0e0e;         /* плоский фон без луча */
-  --node: linear-gradient(135deg, #404040 0%, #333333 100%); /* едва заметный объём, текст #e4e4e4 не ниже 8:1 */
+  --node: #3a3a3a;           /* сплошной, текст #e4e4e4 около 9:1 */
   --node-ink: #e4e4e4;
   --edge: rgba(255, 255, 255, 0.6);
-  --panel: linear-gradient(160deg, rgba(48, 48, 48, 0.96) 0%, rgba(30, 30, 30, 0.96) 100%);
+  --panel: #262626;
   --canvas-flat: #0e0e0e;
   --ring-1: #161616;
   --ring-2: #222222;
@@ -65,10 +65,10 @@
   --field: 255 255 255;
   --field-ink: 32 32 32;
   --canvas: #e3e3e3;         /* плоский фон без луча */
-  --node: linear-gradient(135deg, #6a6a6a 0%, #5a5a5a 100%); /* белый текст не ниже 6.4:1 */
+  --node: #5f5f5f;           /* сплошной, белый текст около 6.8:1 */
   --node-ink: #ffffff;
   --edge: #ffffff;
-  --panel: linear-gradient(160deg, rgba(220, 220, 220, 0.95) 0%, rgba(185, 185, 185, 0.92) 100%);
+  --panel: #4a4a4a;          /* панели с белым текстом, около 8.9:1 */
   --canvas-flat: #e3e3e3;
   --ring-1: #cfcfcf;
   --ring-2: #dcdcdc;
@@ -161,6 +161,11 @@ body {
 :root[data-theme='dark'] .search-field::after,
 :root[data-theme='light'] .search-field::after {
   box-shadow: 0 0 0 calc(2 * var(--u)) var(--edge);
+}
+
+/* Светлая: плашка уровня с тёмным текстом остаётся светлой и плоской */
+:root[data-theme='light'] .level-bar {
+  background: #d2d2d2;
 }
 
 /* Серебро: белая подпись на светло-серой панели даёт контраст 2.8:1, на тёмной плашке около 10:1 */
