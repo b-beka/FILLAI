@@ -8,9 +8,11 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import PageFrame, { Card, Empty, button, ghostButton } from '@/components/PageFrame';
 import { Icon, type IconName } from '@/components/Icons';
-import { api, type Course, type GradeResult, type Lesson, type Module, type TestQuestion } from '@/lib/api';
+import { api, ApiError, type Course, type GradeResult, type Lesson, type Module, type TestQuestion } from '@/lib/api';
 import { parseLesson, youtubeId } from '@/lib/course';
 import { waitHint } from '@/lib/testWait';
+import { useAuth } from '@/lib/auth';
+import { loadLast, nextStep, progressView, saveLast, TAB_ORDER } from '@/lib/courseNav';
 
 const TABS: { id: string; label: string; icon: IconName }[] = [
   { id: 'theory', label: 'Теория', icon: 'theory' },
@@ -23,11 +25,19 @@ function CourseView() {
   const id = useParams<{ id: string }>()?.id ?? '';
   const params = useSearchParams();
   const router = useRouter();
+  const { user, loading: authLoading } = useAuth();
   const [course, setCourse] = useState<Course | null>(null);
   const [error, setError] = useState('');
+  // Прогресс с сервера: пройденные уроки и общее число
+  const [serverProgress, setServerProgress] = useState<{ completed_lesson_ids: string[]; total_lessons: number } | null>(null);
+  const [notice, setNotice] = useState<'login' | 'private' | ''>('');
+  // Вкладки, которые уже открывали: они остаются смонтированными и скрытыми, чтобы не терять ответы и тест
+  const [visited, setVisited] = useState<Set<string>>(new Set());
 
-  const tab = params?.get('tab') || 'theory';
+  const rawTab = params?.get('tab') ?? '';
+  const tab = (TAB_ORDER as readonly string[]).includes(rawTab) ? rawTab : 'theory';
   const moduleIdx = Number(params?.get('m') || 0);
+  const hasPosition = !!(params?.has('m') || params?.has('tab'));
 
   useEffect(() => {
     api
@@ -38,12 +48,89 @@ function CourseView() {
 
   const modules = useMemo(() => (course?.modules ?? []).slice().sort((a, b) => a.order - b.order), [course]);
   const mod = modules[moduleIdx] ?? modules[0];
+  const here = `/course/${id}?m=${moduleIdx}&tab=${tab}`;
+
+  // Ссылка без места (например «Поделиться») открывает там, где остановились
+  useEffect(() => {
+    if (!course || hasPosition || !modules.length) return;
+    const last = loadLast(localStorage, id, modules.length);
+    if (last) router.replace(`/course/${id}?m=${last.m}&tab=${last.tab}`, { scroll: false });
+  }, [course, hasPosition, modules.length, id, router]);
+
+  // Запоминаем место только после того, как оно явно выбрано
+  useEffect(() => {
+    if (course && hasPosition && modules.length) saveLast(localStorage, id, Math.min(moduleIdx, modules.length - 1), tab);
+  }, [course, hasPosition, modules.length, id, moduleIdx, tab]);
+
+  useEffect(() => {
+    if (mod) setVisited((v) => (v.has(`${mod.id}:${tab}`) ? v : new Set(v).add(`${mod.id}:${tab}`)));
+  }, [mod, tab]);
+
+  // Прогресс: 401 — нужен вход; 404 — ещё не записан, записываем (публичный курс или свой)
+  useEffect(() => {
+    if (!course || authLoading) return;
+    if (!user) {
+      setNotice('login');
+      return;
+    }
+    let alive = true;
+    const total = modules.reduce((n, m) => n + m.lessons.length, 0);
+    const load = async () => {
+      try {
+        const p = await api.progress(course.id);
+        if (alive) setServerProgress({ completed_lesson_ids: p.completed_lesson_ids ?? [], total_lessons: p.total_lessons });
+      } catch (e) {
+        if (!alive) return;
+        if (e instanceof ApiError && e.status === 401) return setNotice('login');
+        if (e instanceof ApiError && e.status === 404) {
+          try {
+            await api.enroll(course.id);
+            if (alive) setServerProgress({ completed_lesson_ids: [], total_lessons: total });
+          } catch (err) {
+            if (!alive) return;
+            setNotice(err instanceof ApiError && err.status === 401 ? 'login' : 'private');
+          }
+        }
+      }
+    };
+    load();
+    return () => {
+      alive = false;
+    };
+  }, [course, user, authLoading, modules]);
 
   const go = (next: { m?: number; tab?: string }) =>
     router.replace(`/course/${id}?m=${next.m ?? moduleIdx}&tab=${next.tab ?? tab}`, { scroll: false });
 
+  // Отметка урока: 401 — просим войти, 403 — записываем в курс и повторяем один раз
+  const completeLesson = async (lesson: Lesson) => {
+    if (!user) {
+      setNotice('login');
+      return;
+    }
+    try {
+      try {
+        await api.completeLesson(lesson.id);
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.status !== 403) throw e;
+        await api.enroll(id);
+        await api.completeLesson(lesson.id);
+      }
+      setServerProgress((p) => ({
+        completed_lesson_ids: [...new Set([...(p?.completed_lesson_ids ?? []), lesson.id])],
+        total_lessons: p?.total_lessons ?? modules.reduce((n, m) => n + m.lessons.length, 0),
+      }));
+      setNotice('');
+    } catch (e) {
+      setNotice(e instanceof ApiError && e.status === 401 ? 'login' : 'private');
+    }
+  };
+
   if (error) return <PageFrame title="Курс">{<Empty>{error === 'Course not found' ? 'Курс не найден или закрыт автором' : error}</Empty>}</PageFrame>;
   if (!course) return <PageFrame title="Курс">{<Empty>Загружаю курс…</Empty>}</PageFrame>;
+
+  const progress = progressView(serverProgress);
+  const step = mod ? nextStep(modules.length, modules.indexOf(mod), tab) : null;
 
   return (
     <PageFrame
@@ -54,7 +141,41 @@ function CourseView() {
         </Link>
       }
     >
-      {course.description && <p className="-mt-4 mb-6 font-light text-ink/75">{course.description}</p>}
+      {course.description && <p className="-mt-4 mb-4 font-light text-ink/75">{course.description}</p>}
+
+      {serverProgress && progress.total > 0 && (
+        <div className="mb-5">
+          <p className="mb-1.5 text-sm font-light text-ink/80">{progress.label}</p>
+          <div
+            role="progressbar"
+            aria-label="Пройдено уроков"
+            aria-valuemin={0}
+            aria-valuemax={progress.total}
+            aria-valuenow={progress.done.size}
+            aria-valuetext={progress.label}
+            className="h-2 overflow-hidden rounded-full bg-black/25 ring-1 ring-white/10"
+          >
+            <div
+              className="h-full origin-left rounded-full bg-field transition-transform motion-reduce:transition-none"
+              style={{ transform: `scaleX(${progress.percent / 100})` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {notice === 'login' && (
+        <p role="status" className="mb-5 rounded-2xl bg-black/25 px-4 py-3 text-sm ring-1 ring-white/15">
+          Войдите, чтобы сохранять прогресс.{' '}
+          <Link href={`/login?next=${encodeURIComponent(here)}`} className="underline">
+            Войти
+          </Link>
+        </p>
+      )}
+      {notice === 'private' && (
+        <p role="alert" className="mb-5 rounded-2xl bg-black/25 px-4 py-3 text-sm ring-1 ring-white/15">
+          Прогресс не сохраняется: курс закрыт автором, и записаться в него нельзя. Читать и проходить задания можно.
+        </p>
+      )}
 
       {modules.length > 1 && (
         <div className="mb-5 flex flex-wrap gap-2">
@@ -78,42 +199,62 @@ function CourseView() {
             key={t.id}
             role="tab"
             aria-selected={tab === t.id}
+            aria-label={t.label}
             onClick={() => go({ tab: t.id })}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-full py-2.5 text-sm transition ${
+            className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-full py-2 text-sm transition sm:flex-row sm:gap-2 sm:py-2.5 ${
               tab === t.id ? 'bg-white/90 text-[#202020]' : 'font-light text-ink/80 hover:text-ink'
             }`}
           >
             <Icon name={t.icon} size={18} />
-            <span className="hidden sm:inline">{t.label}</span>
+            <span className="text-[11px] leading-none sm:text-sm">{t.label}</span>
           </button>
         ))}
       </div>
 
       {!mod ? (
         <Empty>В курсе пока нет модулей</Empty>
-      ) : tab === 'video' ? (
-        <Videos lessons={mod.lessons} />
-      ) : tab === 'task' ? (
-        <Tasks course={course} lessons={mod.lessons} />
-      ) : tab === 'test' ? (
-        <ModuleTest key={mod.id} course={course} module={mod} />
       ) : (
-        <Theory lessons={mod.lessons} />
+        <>
+          {modules.map((m) =>
+            TABS.map((t) => {
+              const active = m.id === mod.id && t.id === tab;
+              if (!active && !visited.has(`${m.id}:${t.id}`)) return null;
+              return (
+                <div key={`${m.id}:${t.id}`} hidden={!active}>
+                  {t.id === 'video' ? (
+                    <Videos lessons={m.lessons} />
+                  ) : t.id === 'task' ? (
+                    <Tasks course={course} lessons={m.lessons} />
+                  ) : t.id === 'test' ? (
+                    <ModuleTest course={course} module={m} />
+                  ) : (
+                    <Theory lessons={m.lessons} done={progress.done} onComplete={completeLesson} />
+                  )}
+                </div>
+              );
+            }),
+          )}
+          {step && (
+            <div className="mt-6 flex justify-end">
+              <button
+                onClick={() => {
+                  go({ m: step.m, tab: step.tab });
+                  window.scrollTo({ top: 0 });
+                }}
+                className={button}
+              >
+                Следующий шаг: {step.nextModule ? cleanTitle(modules[step.m]?.title) || step.label : step.label}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </PageFrame>
   );
 }
 
-function Theory({ lessons }: { lessons: Lesson[] }) {
-  const [done, setDone] = useState<Record<string, boolean>>({});
+function Theory({ lessons, done, onComplete }: { lessons: Lesson[]; done: Set<string>; onComplete: (lesson: Lesson) => void }) {
   if (!lessons.length) return <Empty>В модуле нет уроков</Empty>;
-
-  const complete = async (lesson: Lesson) => {
-    try {
-      await api.completeLesson(lesson.id);
-      setDone((d) => ({ ...d, [lesson.id]: true }));
-    } catch {}
-  };
 
   return (
     <div className="space-y-5">
@@ -131,8 +272,8 @@ function Theory({ lessons }: { lessons: Lesson[] }) {
               <ReactMarkdown remarkPlugins={[remarkGfm]}>{text || '_Конспект пока пуст_'}</ReactMarkdown>
             </div>
             <div className="mt-5">
-              <button onClick={() => complete(lesson)} disabled={done[lesson.id]} className={done[lesson.id] ? ghostButton : button}>
-                <Icon name="task" size={18} /> {done[lesson.id] ? 'Пройдено' : 'Отметить как пройдено'}
+              <button onClick={() => onComplete(lesson)} disabled={done.has(lesson.id)} className={done.has(lesson.id) ? ghostButton : button}>
+                <Icon name="task" size={18} /> {done.has(lesson.id) ? 'Пройдено' : 'Отметить как пройдено'}
               </button>
             </div>
           </Card>

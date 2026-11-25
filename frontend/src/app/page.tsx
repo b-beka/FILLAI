@@ -22,6 +22,7 @@ import { buildTree, type SphereGroup } from '@/lib/tree';
 import { menuFor, pruneStale, type NodeMenuTarget } from '@/lib/nodeMenu';
 import { edgeColor, parentMap, resolveStyle, sameStyle, styleToCss, type NodeStyle } from '@/lib/nodeStyle';
 import { u } from '@/lib/units';
+import { loadLast } from '@/lib/courseNav';
 
 const MAX_COURSES = 24;
 const ARROW_RETURN = 200; // мс после посадки
@@ -454,7 +455,15 @@ function Home() {
     el.style.setProperty('--py', `${((e.clientY - r.top) / r.height - 0.5) * 6}%`);
   };
 
-  const open = (tab: string) => selected && router.push(`/course/${selected.id}?m=0&tab=${tab}`);
+  // Последний открытый модуль курса (если он ещё есть в курсе)
+  const lastModule = (course: Course) => {
+    try {
+      return loadLast(localStorage, course.id, course.modules?.length ?? 0)?.m ?? 0;
+    } catch {
+      return 0;
+    }
+  };
+  const open = (tab: string) => selected && router.push(`/course/${selected.id}?m=${lastModule(selected)}&tab=${tab}`);
 
   const share = async () => {
     if (!selected) return;
@@ -518,16 +527,16 @@ function Home() {
                   anchor={anchor}
                   from={anchor}
                   title={cleanTitle(selected.title)}
-                  subtitle={cleanTitle((selected.modules ?? []).slice().sort((a, b) => a.order - b.order)[0]?.title)}
+                  subtitle={cleanTitle((selected.modules ?? []).slice().sort((a, b) => a.order - b.order)[lastModule(selected)]?.title)}
                   items={[
                     { icon: 'theory', label: 'Теория', onClick: () => open('theory') },
                     { icon: 'video', label: 'Видео', onClick: () => open('video') },
                     { icon: 'task', label: 'Задание', onClick: () => open('task') },
+                    { icon: 'test', label: 'Тест', onClick: () => open('test') },
                   ]}
                   actions={[
-                    { icon: 'test', label: 'Тест по модулю', onClick: () => open('test') },
                     { icon: 'trending', label: 'Прогресс', onClick: () => setShowProgress((v) => !v), active: showProgress },
-                    { icon: 'link', label: copied ? 'Ссылка скопирована' : 'Поделиться ссылкой', onClick: share, active: copied },
+                    { icon: 'link', label: copied ? 'Ссылка скопирована' : 'Поделиться ссылкой', caption: copied ? 'Скопировано' : 'Поделиться', onClick: share, active: copied },
                   ]}
                 />
                 )}

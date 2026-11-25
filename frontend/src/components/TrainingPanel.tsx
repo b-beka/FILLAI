@@ -4,13 +4,15 @@ import { useState } from 'react';
 import { Icon, type IconName } from './Icons';
 import { STAGE, u } from '@/lib/units';
 
-// Слой «Тренировка» в Figma: панель 320×370, пункты — круги 60, действия — круги 30
+// Слой «Тренировка» в Figma: панель 320×370 (высота 440: добавлен четвёртый пункт «Тест»), пункты — круги 60, действия — круги 30
 const W = 320;
-const H = 370;
+const H = 440;
 
 export interface PanelAction {
   icon: IconName;
   label: string;
+  // Видимая подпись рядом с иконкой; по умолчанию label
+  caption?: string;
   onClick: () => void;
   active?: boolean;
 }
@@ -68,7 +70,7 @@ export default function TrainingPanel({
             {subtitle}
           </p>
         )}
-        <div className="flex flex-1 flex-col justify-center" style={{ gap: u(20) }}>
+        <div className="flex flex-1 flex-col justify-center" style={{ gap: u(16) }}>
           {items.map((item) => (
             <button key={item.label} onClick={item.onClick} className="group flex items-center text-left" style={{ gap: u(26) }}>
               <span className="node flex shrink-0 items-center justify-center rounded-full transition group-hover:brightness-110" style={{ width: u(60), height: u(60) }}>
@@ -80,17 +82,25 @@ export default function TrainingPanel({
             </button>
           ))}
         </div>
-        <div className="flex justify-end" style={{ gap: u(20) }}>
+        <div className="flex justify-between" style={{ gap: u(12) }}>
           {actions.map((a) => (
             <button
               key={a.label}
               onClick={a.onClick}
               title={a.label}
               aria-label={a.label}
-              className={`node flex items-center justify-center rounded-full transition hover:brightness-110 ${a.active ? 'ring-2 ring-panel-ink/80' : ''}`}
-              style={{ width: u(30), height: u(30) }}
+              className="group flex items-center"
+              style={{ gap: u(8) }}
             >
-              <Icon name={a.icon} size={u(17)} strokeWidth={1.6} />
+              <span
+                className={`node flex shrink-0 items-center justify-center rounded-full transition group-hover:brightness-110 ${a.active ? 'ring-2 ring-panel-ink/80' : ''}`}
+                style={{ width: u(30), height: u(30) }}
+              >
+                <Icon name={a.icon} size={u(17)} strokeWidth={1.6} />
+              </span>
+              <span className="font-light" style={{ fontSize: u(14) }}>
+                {a.caption ?? a.label}
+              </span>
             </button>
           ))}
         </div>

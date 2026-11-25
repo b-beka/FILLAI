@@ -71,6 +71,7 @@ export interface Progress {
   progress_percent: number;
   completed_lessons: number;
   total_lessons: number;
+  completed_lesson_ids?: string[];
 }
 
 export interface SkillSubtopic {

@@ -1,0 +1,65 @@
+// Навигация по экрану курса: следующий шаг, память последнего места, прогресс с сервера
+
+export const TAB_ORDER = ['theory', 'video', 'task', 'test'] as const;
+export type TabId = (typeof TAB_ORDER)[number];
+
+const TAB_LABEL: Record<TabId, string> = { theory: 'Теория', video: 'Видео', task: 'Задание', test: 'Тест' };
+
+const isTab = (t: unknown): t is TabId => typeof t === 'string' && (TAB_ORDER as readonly string[]).includes(t);
+
+export interface Step {
+  m: number;
+  tab: TabId;
+  label: string;
+  nextModule?: boolean;
+}
+
+// Шаг после текущего: Теория -> Видео -> Задание -> Тест -> следующий модуль; на последнем тесте шага нет
+export function nextStep(moduleCount: number, m: number, tab: string): Step | null {
+  const at = isTab(tab) ? TAB_ORDER.indexOf(tab) : 0;
+  if (at < TAB_ORDER.length - 1) {
+    const next = TAB_ORDER[at + 1];
+    return { m, tab: next, label: TAB_LABEL[next] };
+  }
+  if (m + 1 < moduleCount) return { m: m + 1, tab: 'theory', label: 'Следующий модуль', nextModule: true };
+  return null;
+}
+
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+const lastKey = (courseId: string) => `fillai:last:${courseId}`;
+
+// Хранилище может быть недоступно (приватный режим) — тогда просто ничего не помним
+export function saveLast(store: KeyValueStore, courseId: string, m: number, tab: string): void {
+  try {
+    store.setItem(lastKey(courseId), JSON.stringify({ m, tab }));
+  } catch {}
+}
+
+export function loadLast(store: KeyValueStore, courseId: string, moduleCount: number): { m: number; tab: TabId } | null {
+  try {
+    const raw = store.getItem(lastKey(courseId));
+    if (!raw) return null;
+    const v = JSON.parse(raw);
+    if (!Number.isInteger(v?.m) || v.m < 0 || v.m >= moduleCount || !isTab(v?.tab)) return null;
+    return { m: v.m, tab: v.tab };
+  } catch {
+    return null;
+  }
+}
+
+// «из N уроков» с верным склонением: 1 урока, 21 урока, 2 уроков
+export function lessonsLabel(done: number, total: number): string {
+  const word = total % 10 === 1 && total % 100 !== 11 ? 'урока' : 'уроков';
+  return `${done} из ${total} ${word}`;
+}
+
+export function progressView(server: { completed_lesson_ids?: string[]; total_lessons: number } | null) {
+  const done = new Set(server?.completed_lesson_ids ?? []);
+  const total = server?.total_lessons ?? 0;
+  const percent = total > 0 ? Math.min(100, Math.round((done.size * 100) / total)) : 0;
+  return { done, total, percent, label: lessonsLabel(done.size, total) };
+}
