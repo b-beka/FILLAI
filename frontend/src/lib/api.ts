@@ -171,7 +171,9 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
         ...init.headers,
       },
     });
-  } catch {
+  } catch (e) {
+    // Отмена пользователем — не ошибка сети, пробрасываем как есть
+    if (init.signal?.aborted) throw e;
     throw new ApiError('Сервер недоступен — проверьте, что бэкенд запущен', 0);
   }
 
@@ -230,14 +232,9 @@ export const api = {
   skills: () => request<Skills>('/api/progress/skills'),
   completeLesson: (lessonId: string) => post<unknown>(`/api/progress/lesson/${lessonId}/complete`),
 
-  moduleTest: (course: Course, module: Module) =>
-    post<{ success: boolean; test?: { tests: TestQuestion[] }; error?: string }>('/api/courses/generate-module-test', {
-      course_title: course.title,
-      course_difficulty: course.level || 'intermediate',
-      module_title: module.title,
-      module_description: module.description || '',
-      lessons: module.lessons.map((l) => ({ title: l.title })),
-    }),
+  // Готовый тест берётся из базы, иначе собирается (около 30–40 секунд) и сохраняется
+  moduleTest: (moduleId: string, signal?: AbortSignal) =>
+    request<{ tests: TestQuestion[] }>(`/api/courses/modules/${moduleId}/test`, { signal }),
 
   grade: (data: { course_title: string; lesson_title: string; exercise_title: string; exercise_description: string; user_answer: string }) =>
     post<{ success: boolean; result?: GradeResult; error?: string }>('/api/ai/grade-exercise', data),

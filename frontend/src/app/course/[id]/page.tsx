@@ -1,7 +1,7 @@
 'use client';
 
 import { cleanTitle } from '@/lib/titles';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
@@ -10,6 +10,7 @@ import PageFrame, { Card, Empty, button, ghostButton } from '@/components/PageFr
 import { Icon, type IconName } from '@/components/Icons';
 import { api, type Course, type GradeResult, type Lesson, type Module, type TestQuestion } from '@/lib/api';
 import { parseLesson, youtubeId } from '@/lib/course';
+import { waitHint } from '@/lib/testWait';
 
 const TABS: { id: string; label: string; icon: IconName }[] = [
   { id: 'theory', label: 'Теория', icon: 'theory' },
@@ -254,35 +255,80 @@ function Task({ course, task }: { course: Course; task: { title: string; descrip
   );
 }
 
-function ModuleTest({ course, module }: { course: Course; module: Module }) {
+function ModuleTest({ module }: { course: Course; module: Module }) {
   const [questions, setQuestions] = useState<TestQuestion[] | null>(null);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [busy, setBusy] = useState(false);
+  const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
+  const abortRef = useRef<AbortController | null>(null);
+
+  // Бегущее время, пока тест собирается
+  useEffect(() => {
+    if (!busy) return;
+    setSeconds(0);
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [busy]);
+
+  // Уходим со страницы — запрос больше не нужен
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const load = async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError('');
     try {
-      const res = await api.moduleTest(course, module);
-      if (!res.success || !res.test) throw new Error(res.error || 'Не удалось собрать тест');
-      setQuestions(res.test.tests);
+      const res = await api.moduleTest(module.id, controller.signal);
+      if (controller.signal.aborted) return;
+      setQuestions(res.tests);
       setAnswers({});
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Ошибка');
+      if (controller.signal.aborted) return;
+      setError(e instanceof Error ? e.message : 'Не удалось собрать тест');
     } finally {
-      setBusy(false);
+      // Отменённый запрос не должен гасить состояние нового
+      if (abortRef.current === controller) setBusy(false);
     }
+  };
+
+  const cancel = () => {
+    abortRef.current?.abort();
+    setBusy(false);
   };
 
   if (!questions)
     return (
       <Card className="text-center">
         <p className="mb-4 font-light text-ink/80">Короткий тест по модулю «{cleanTitle(module.title)}» для самопроверки.</p>
-        <button onClick={load} disabled={busy} className={button}>
-          {busy ? 'Собираю вопросы…' : 'Начать тест'}
-        </button>
-        {error && <p className="mt-3 text-sm text-red-300">{error}</p>}
+        {busy ? (
+          <div role="status" aria-live="polite" className="flex flex-col items-center gap-3">
+            <span className="flex items-center gap-3">
+              <span
+                aria-hidden
+                className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white motion-reduce:animate-none"
+              />
+              Собираю вопросы… {seconds} с
+            </span>
+            <span className="text-sm font-light text-ink/70">{waitHint(seconds)}</span>
+            <button onClick={cancel} className={ghostButton}>
+              Отменить
+            </button>
+          </div>
+        ) : (
+          <>
+            <button onClick={load} className={button}>
+              {error ? 'Повторить' : 'Начать тест'}
+            </button>
+            {error && (
+              <p role="alert" className="mt-3 text-sm text-red-300">
+                {error}
+              </p>
+            )}
+          </>
+        )}
       </Card>
     );
 
@@ -322,8 +368,8 @@ function ModuleTest({ course, module }: { course: Course; module: Module }) {
           <p>
             Результат: {correct} из {questions.length}
           </p>
-          <button onClick={load} disabled={busy} className={ghostButton}>
-            {busy ? 'Собираю…' : 'Новый тест'}
+          <button onClick={() => setAnswers({})} className={ghostButton}>
+            Пройти заново
           </button>
         </Card>
       )}
