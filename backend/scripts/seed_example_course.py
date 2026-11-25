@@ -53,7 +53,8 @@ def seed(db: Session, user: User, gold: dict) -> Course:
 
     for i, module in enumerate(course["modules"]):
         db_module = CourseModule(
-            id=uuid.uuid4(), course_id=db_course.id, title=module["title"], description=module["description"], order=i
+            id=uuid.uuid4(), course_id=db_course.id, title=module["title"], description=module["description"], order=i,
+            test_json=module.get("test"),
         )
         db.add(db_module)
         db.flush()

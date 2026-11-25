@@ -55,9 +55,13 @@ class TestGeneratorAgent:
         module_title: str,
         module_description: str,
         lessons: List[Dict[str, Any]],
-        difficulty: str = "intermediate"
+        difficulty: str = "intermediate",
+        strict: bool = False,
     ) -> Dict[str, Any]:
-        """Генерирует тесты для модуля"""
+        """Генерирует тесты для модуля.
+
+        strict=True: при нечитаемом ответе модели бросает ValueError вместо заглушки,
+        чтобы заглушку не сохранили как настоящий тест."""
         chain = self.prompt_template | self.llm
         
         # Формируем список уроков
@@ -94,6 +98,8 @@ class TestGeneratorAgent:
         except json.JSONDecodeError as e:
             print(f"Ошибка парсинга JSON тестов: {e}")
             print(f"Содержимое ответа: {content}")
+            if strict:
+                raise ValueError("Модель вернула нечитаемый тест") from e
             # Возвращаем базовые тесты
             return {
                 "tests": [

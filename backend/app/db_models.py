@@ -127,6 +127,8 @@ class CourseModule(Base):
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
     order = Column(Integer, nullable=False, default=0)
+    # Готовый тест модуля ({"tests": [...]}): собирается один раз, дальше отдаётся из базы
+    test_json = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     # Relationships

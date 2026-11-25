@@ -11,6 +11,10 @@ from app.schemas import CourseCreate, CourseUpdate, CourseResponse, CategoryResp
 from app.auth import get_current_user
 from app.db_models import User
 from app.services.titles import clean_title
+from app.models import ModuleTest
+import logging
+import os
+from pydantic import ValidationError
 
 security = HTTPBearer(auto_error=False)
 
@@ -288,3 +292,72 @@ def enroll_course(
     db.add(enrollment)
     db.commit()
     return {"message": "Enrolled"}
+
+
+
+def get_test_generator():
+    """Агент тестов создаётся лениво: без OPENAI_API_KEY сервер всё равно стартует"""
+    from app.main import test_generator
+
+    return test_generator
+
+
+def valid_test(data) -> Optional[dict]:
+    """Проверяет тест схемой TestQuestion: 1-3 вопроса, по 4 варианта. Иначе None"""
+    try:
+        parsed = ModuleTest(**data)
+    except (ValidationError, TypeError):
+        return None
+    if not 1 <= len(parsed.tests) <= 3:
+        return None
+    if any(not q.question.strip() or len(q.options) != 4 for q in parsed.tests):
+        return None
+    return parsed.model_dump()
+
+
+@router.get("/modules/{module_id}/test")
+async def module_test(
+    module_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Тест модуля: из базы, а если его ещё нет, собирается моделью и сохраняется.
+    Доступ у автора курса и записанных пользователей."""
+    module = db.query(CourseModule).filter(CourseModule.id == module_id).first()
+    if not module:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Module not found")
+    course = module.course
+    enrolled = (
+        db.query(Enrollment)
+        .filter(Enrollment.course_id == course.id, Enrollment.user_id == current_user.id)
+        .first()
+    )
+    if course.created_by != current_user.id and not enrolled:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нет доступа к тесту этого модуля")
+
+    stored = valid_test(module.test_json) if module.test_json else None
+    if stored:
+        return stored
+
+    if not os.getenv("OPENAI_API_KEY"):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Генерация тестов сейчас недоступна")
+    try:
+        generated = await get_test_generator().generate_module_tests(
+            course_title=course.title,
+            module_title=module.title,
+            module_description=module.description or "",
+            lessons=[{"title": lesson.title} for lesson in module.lessons],
+            difficulty=course.level or "intermediate",
+            strict=True,
+        )
+    except Exception:
+        logging.getLogger(__name__).exception("Не удалось собрать тест модуля %s", module_id)
+        generated = None
+
+    result = valid_test(generated) if isinstance(generated, dict) else None
+    if not result:
+        # Неудачную или битую сборку не сохраняем: следующий заход попробует заново
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Не удалось собрать тест. Попробуйте ещё раз")
+    module.test_json = result
+    db.commit()
+    return result
