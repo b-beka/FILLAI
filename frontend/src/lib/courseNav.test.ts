@@ -51,6 +51,17 @@ describe('память последнего места', () => {
     saveLast(s, 'c2', 1, 'evil');
     expect(data['fillai:last:c2']).toBeUndefined();
   });
+  it('не стирает запись, пока модули не загружены', () => {
+    const data: Record<string, string> = { 'fillai:last:c1': JSON.stringify({ m: 2, tab: 'task' }) };
+    const s: KeyValueStore = {
+      getItem: (k) => data[k] ?? null,
+      setItem: (k, v) => void (data[k] = v),
+      removeItem: (k) => void delete data[k],
+    };
+    expect(loadLast(s, 'c1', 0)).toBeNull();
+    expect(data['fillai:last:c1']).toBeDefined();
+    expect(loadLast(s, 'c1', 3)).toEqual({ m: 2, tab: 'task' });
+  });
   it('переживает испорченные данные и сбой хранилища', () => {
     const s = memory();
     s.data['fillai:last:c1'] = '{не json';

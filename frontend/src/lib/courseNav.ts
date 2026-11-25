@@ -47,8 +47,14 @@ export function loadLast(store: KeyValueStore, courseId: string, moduleCount: nu
     const raw = store.getItem(lastKey(courseId));
     if (!raw) return null;
     const v = JSON.parse(raw);
-    if (!Number.isInteger(v?.m) || v.m < 0 || v.m >= moduleCount || !isTab(v?.tab)) {
-      // Запись неверной формы или вне курса больше не нужна
+    if (!Number.isInteger(v?.m) || v.m < 0 || !isTab(v?.tab)) {
+      // Запись неверной формы больше не нужна
+      store.removeItem?.(lastKey(courseId));
+      return null;
+    }
+    // Модулей ещё нет (курс не загружен) — запись не трогаем; вне курса — не используем, но и не стираем без данных
+    if (moduleCount <= 0) return null;
+    if (v.m >= moduleCount) {
       store.removeItem?.(lastKey(courseId));
       return null;
     }

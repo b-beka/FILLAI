@@ -26,6 +26,7 @@ function CourseView() {
   const params = useSearchParams();
   const router = useRouter();
   const { user, loading: authLoading } = useAuth();
+  const userId = user?.id;
   const [course, setCourse] = useState<Course | null>(null);
   const [error, setError] = useState('');
   // Прогресс с сервера: пройденные уроки и общее число
@@ -69,7 +70,7 @@ function CourseView() {
   // Прогресс: 401 — нужен вход; 404 — ещё не записан, записываем (публичный курс или свой)
   useEffect(() => {
     if (!course || authLoading) return;
-    if (!user) {
+    if (!userId) {
       setNotice('login');
       return;
     }
@@ -90,7 +91,7 @@ function CourseView() {
     return () => {
       alive = false;
     };
-  }, [course, user?.id, authLoading, modules]);
+  }, [course, userId, authLoading, modules]);
 
   const go = (next: { m?: number; tab?: string }) =>
     router.replace(`/course/${id}?m=${next.m ?? moduleIdx}&tab=${next.tab ?? tab}`, { scroll: false });
@@ -198,7 +199,7 @@ function CourseView() {
             key={t.id}
             role="tab"
             id={`tab-${t.id}`}
-            aria-controls={`panel-${t.id}`}
+            aria-controls={tab === t.id ? `panel-${t.id}` : undefined}
             aria-selected={tab === t.id}
             aria-label={t.label}
             onClick={() => go({ tab: t.id })}
