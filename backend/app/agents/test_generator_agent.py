@@ -14,7 +14,8 @@ class TestGeneratorAgent:
             model_name = os.getenv("OPENAI_MODEL", "gpt-3.5-turbo")
         self.llm = make_llm(model_name, temperature)
         self.prompt_template = ChatPromptTemplate.from_template(
-            """Ты - опытный преподаватель, создающий тесты для проверки знаний студентов.
+            """Правило оформления: пиши без эмодзи; в названиях курса, модулей и уроков не пиши номер («Модуль 1», «Урок 2», «1.»), нумерацию добавит интерфейс.
+Ты - опытный преподаватель, создающий тесты для проверки знаний студентов.
 
 Курс: {course_title}
 Модуль: {module_title}

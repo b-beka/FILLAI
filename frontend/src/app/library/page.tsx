@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanTitle } from '@/lib/titles';
 import Link from 'next/link';
 import PageFrame, { Card, Empty, button } from '@/components/PageFrame';
 import { Icon } from '@/components/Icons';
@@ -44,7 +45,7 @@ export default function LibraryPage() {
             return (
               <Card key={c.id} className="flex flex-col">
                 <Link href={`/course/${c.id}`} className="mb-2 text-lg hover:underline">
-                  {c.title}
+                  {cleanTitle(c.title)}
                 </Link>
                 {c.description && <p className="mb-4 line-clamp-2 text-sm font-light text-ink/70">{c.description}</p>}
                 <div className="mt-auto flex items-center justify-between gap-3 text-xs font-light text-ink/60">
@@ -57,7 +58,7 @@ export default function LibraryPage() {
                     <Link href={`/?course=${c.id}`} className="hover:text-ink" title="Показать на графе">
                       <Icon name="link" size={18} />
                     </Link>
-                    <button onClick={() => remove(c.id, c.title)} className="hover:text-ink" title="Удалить">
+                    <button onClick={() => remove(c.id, cleanTitle(c.title))} className="hover:text-ink" title="Удалить">
                       <Icon name="trash" size={18} />
                     </button>
                   </span>

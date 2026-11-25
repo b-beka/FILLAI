@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanTitle } from '@/lib/titles';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -92,11 +93,11 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 <li key={c.id}>
                   <Link
                     href={`/?course=${c.id}`}
-                    title={c.title}
+                    title={cleanTitle(c.title)}
                     className={`block truncate font-normal transition-colors hover:bg-ink/[0.05] ${activeCourse === c.id ? 'bg-ink/[0.08]' : ''}`}
                     style={{ height: u(65), lineHeight: u(65), paddingLeft: u(27), fontSize: u(20) }}
                   >
-                    {c.title}
+                    {cleanTitle(c.title)}
                   </Link>
                 </li>
               ))}

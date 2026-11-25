@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanTitle } from '@/lib/titles';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import PageFrame, { Card, Empty } from '@/components/PageFrame';
@@ -50,7 +51,7 @@ export default function CommunityPage() {
                   <Icon name={iconFor(c.title)} size={22} strokeWidth={1.3} />
                 </span>
                 <span className="min-w-0">
-                  <span className="mb-1 block truncate text-lg">{c.title}</span>
+                  <span className="mb-1 block truncate text-lg">{cleanTitle(c.title)}</span>
                   {c.description && <span className="line-clamp-2 block text-sm font-light text-ink/70">{c.description}</span>}
                   <span className="mt-2 block text-xs font-light text-ink/55">
                     {c.modules?.length ?? 0} мод. · {c.views} просмотров

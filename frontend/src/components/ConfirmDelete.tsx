@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanTitle } from '@/lib/titles';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { confirmCopy, nameMatches, type NodeMenuTarget } from '@/lib/nodeMenu';
@@ -110,7 +111,7 @@ export default function ConfirmDelete({ target, returnFocus, onCancel, onConfirm
               <ul style={{ marginTop: 12, paddingLeft: 18, listStyle: 'disc', opacity: 0.85 }}>
                 {shown.map((c) => (
                   <li key={c.id} style={{ overflowWrap: 'anywhere' }}>
-                    {c.title}
+                    {cleanTitle(c.title)}
                   </li>
                 ))}
                 {target.courses.length > shown.length && <li style={{ listStyle: 'none', marginLeft: -18 }}>и ещё {target.courses.length - shown.length}</li>}

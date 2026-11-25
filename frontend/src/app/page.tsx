@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanTitle } from '@/lib/titles';
 import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LivingGraph, ProgressRings, Stage, type GraphNode, type Point } from '@/components/Graph';
@@ -348,7 +349,7 @@ function Home() {
           ...home(id),
           size,
           content: topicIcon(st.icon, size),
-          label: c.title,
+          label: cleanTitle(c.title),
           labelWidth,
           showLabel: true,
           active: isSelected,
@@ -516,8 +517,8 @@ function Home() {
                   key={selected.id}
                   anchor={anchor}
                   from={anchor}
-                  title={selected.title}
-                  subtitle={(selected.modules ?? []).slice().sort((a, b) => a.order - b.order)[0]?.title}
+                  title={cleanTitle(selected.title)}
+                  subtitle={cleanTitle((selected.modules ?? []).slice().sort((a, b) => a.order - b.order)[0]?.title)}
                   items={[
                     { icon: 'theory', label: 'Теория', onClick: () => open('theory') },
                     { icon: 'video', label: 'Видео', onClick: () => open('video') },

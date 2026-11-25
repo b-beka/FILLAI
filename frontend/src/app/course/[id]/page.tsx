@@ -1,5 +1,6 @@
 'use client';
 
+import { cleanTitle } from '@/lib/titles';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
@@ -45,7 +46,7 @@ function CourseView() {
 
   return (
     <PageFrame
-      title={course.title}
+      title={cleanTitle(course.title)}
       aside={
         <Link href={`/?course=${course.id}`} className={ghostButton}>
           <Icon name="back" size={16} /> К графу
@@ -64,7 +65,7 @@ function CourseView() {
                 m.id === mod?.id ? 'bg-field text-field-ink' : 'font-light text-ink ring-1 ring-white/25 hover:ring-white/60'
               }`}
             >
-              {i + 1}. {m.title}
+              {i + 1}. {cleanTitle(m.title)}
             </button>
           ))}
         </div>
@@ -121,7 +122,7 @@ function Theory({ lessons }: { lessons: Lesson[] }) {
           <Card key={lesson.id}>
             <div className="mb-3 flex items-baseline justify-between gap-4">
               <h2 className="text-xl font-normal">
-                {i + 1}. {lesson.title}
+                {i + 1}. {cleanTitle(lesson.title)}
               </h2>
               {lesson.duration_minutes ? <span className="shrink-0 text-sm font-light text-ink/60">{lesson.duration_minutes} мин</span> : null}
             </div>
@@ -141,7 +142,7 @@ function Theory({ lessons }: { lessons: Lesson[] }) {
 }
 
 function Videos({ lessons }: { lessons: Lesson[] }) {
-  const videos = lessons.flatMap((l) => parseLesson(l).videos.map((v) => ({ ...v, lesson: l.title })));
+  const videos = lessons.flatMap((l) => parseLesson(l).videos.map((v) => ({ ...v, lesson: cleanTitle(l.title) })));
   if (!videos.length) return <Empty>Для этого модуля видео не подобраны</Empty>;
   return (
     <div className="grid gap-5 md:grid-cols-2">
@@ -173,7 +174,7 @@ function Videos({ lessons }: { lessons: Lesson[] }) {
 }
 
 function Tasks({ course, lessons }: { course: Course; lessons: Lesson[] }) {
-  const tasks = lessons.flatMap((l) => parseLesson(l).exercises.map((e) => ({ ...e, lesson: l.title })));
+  const tasks = lessons.flatMap((l) => parseLesson(l).exercises.map((e) => ({ ...e, lesson: cleanTitle(l.title) })));
   if (!tasks.length) return <Empty>В этом модуле нет заданий</Empty>;
   return (
     <div className="space-y-5">
@@ -277,7 +278,7 @@ function ModuleTest({ course, module }: { course: Course; module: Module }) {
   if (!questions)
     return (
       <Card className="text-center">
-        <p className="mb-4 font-light text-ink/80">Короткий тест по модулю «{module.title}» для самопроверки.</p>
+        <p className="mb-4 font-light text-ink/80">Короткий тест по модулю «{cleanTitle(module.title)}» для самопроверки.</p>
         <button onClick={load} disabled={busy} className={button}>
           {busy ? 'Собираю вопросы…' : 'Начать тест'}
         </button>

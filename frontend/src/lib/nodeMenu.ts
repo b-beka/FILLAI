@@ -1,3 +1,4 @@
+import { cleanTitle } from './titles';
 import type { Course } from './api';
 import { isNested } from './layout';
 import type { NodeStyles } from './nodeStyle';
@@ -44,7 +45,7 @@ export function menuFor(id: string, tree: SphereGroup[]): NodeMenuTarget | null 
     for (const sphere of tree) {
       for (const st of sphere.subtopics) {
         const course = st.courses.find((c) => `c-${c.id}` === id);
-        if (course) return { kind: 'course', label: course.title, categoryId: null, courses: [course], nodeIds: [id] };
+        if (course) return { kind: 'course', label: cleanTitle(course.title), categoryId: null, courses: [course], nodeIds: [id] };
       }
     }
   }

@@ -96,6 +96,7 @@ from openai import APITimeoutError
 
 # Общий срок генерации курса, секунд
 COURSE_TIMEOUT_SECONDS = float(os.getenv("COURSE_TIMEOUT_SECONDS", "600"))
+from app.services.titles import clean_title
 from app.agents.course_coordinator import CourseCoordinator
 from app.agents.grading_agent import ExerciseGradingAgent
 from app.agents.assistant_agent import PersonalAssistantAgent
@@ -327,7 +328,7 @@ async def generate_course(
         
         db_course = Course(
             id=course_id,
-            title=generated_course.title,
+            title=clean_title(generated_course.title),
             description=generated_course.description,
             category_id=category_id,
             created_by=current_user.id,
@@ -348,7 +349,7 @@ async def generate_course(
             db_module = CourseModule(
                 id=uuid.uuid4(),
                 course_id=course_id,
-                title=mod.title,
+                title=clean_title(mod.title),
                 description=mod.description,
                 order=i
             )
@@ -393,7 +394,7 @@ async def generate_course(
                 db_lesson = Lesson(
                     id=uuid.uuid4(),
                     module_id=db_module.id,
-                    title=lesson.title,
+                    title=clean_title(lesson.title),
                     content=rich_content,
                     duration_minutes=lesson.duration_minutes,
                     order=j

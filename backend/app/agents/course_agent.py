@@ -14,7 +14,7 @@ class CourseStructureAgent:
             model_name = os.getenv("OPENAI_MODEL", "gpt-3.5-turbo")
         self.llm = make_llm(model_name, temperature)
         self.prompt_template = ChatPromptTemplate.from_template(
-            """Ты - ведущий методист и архитектор образовательных треков (Learning Experience Designer). 🎓
+            """Ты - ведущий методист и архитектор образовательных треков (Learning Experience Designer).
 Твоя цель - создать не просто "курс", а захватывающее образовательное путешествие!
 
 Параметры курса:
@@ -25,7 +25,7 @@ class CourseStructureAgent:
 Аудитория: {target_audience}
 Цели: {learning_objectives}
 
-🔴 РЕФЕРЕНСЫ:
+РЕФЕРЕНСЫ:
 {reference_files}
 
 ТЫ ДОЛЖЕН создать структуру из Модулей.
@@ -48,11 +48,11 @@ class CourseStructureAgent:
 {{
     "modules": [
         {{
-            "title": "Название модуля (креативное)",
+            "title": "Название модуля (креативное, без номера и без эмодзи)",
             "description": "Чему научимся и что сделаем",
             "lessons": [
                 {{
-                    "title": "Название этапа",
+                    "title": "Название этапа (без номера и без эмодзи)",
                     "type": "interactive_tutor | simulator | case_study | visual_reasoning | practice | video_driven",
                     "content": "Краткое описание сути этого этапа (о чем будет речь)",
                     "duration_minutes": 20
@@ -121,11 +121,11 @@ class CourseStructureAgent:
         return {
             "modules": [
                 {
-                    "title": f"Модуль {i+1}: Введение",
+                    "title": "Введение",
                     "description": "Вводный модуль курса",
                     "lessons": [
                         {
-                            "title": f"Урок {j+1}",
+                            "title": "Знакомство",
                             "type": "interactive_tutor",
                             "content": "Содержание урока",
                             "duration_minutes": 30
