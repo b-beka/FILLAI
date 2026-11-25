@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.db_models import User
 from app.auth import get_current_user
+from app.services.user_errors import FREE_TIER_MESSAGE
 
 FREE_TIER_LIMIT = 100
 
@@ -24,7 +25,7 @@ async def check_generation_limit(
     if current_user.generations_count >= FREE_TIER_LIMIT:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Free tier limit reached. Please upgrade to Premium."
+            detail=FREE_TIER_MESSAGE
         )
     
     return current_user

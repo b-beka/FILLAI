@@ -106,6 +106,7 @@ from app.dependencies import check_generation_limit, increment_generation_count
 from app.database import get_db
 from app.db_models import User
 from app.services.titles import clean_title
+from app.services.user_errors import NOT_CONFIGURED, user_message
 from fastapi import Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -272,7 +273,7 @@ async def generate_clarifying_questions(request: ClarifyingQuestionsRequest):
         logger.error(f"Ошибка при генерации уточняющих вопросов: {str(e)}", exc_info=True)
         return ClarifyingQuestionsResponse(
             success=False,
-            error=f"Ошибка при генерации вопросов: {str(e)}"
+            error=user_message(e, 'questions')
         )
 
 @app.post("/api/courses/generate", response_model=CourseGenerationResponse)
@@ -294,7 +295,7 @@ async def generate_course(
         if not api_key:
             return CourseGenerationResponse(
                 success=False,
-                error="OPENAI_API_KEY не установлен в переменных окружения"
+                error=NOT_CONFIGURED
             )
         
         # Проверяем модель
@@ -426,26 +427,12 @@ async def generate_course(
     
     except Exception as e:
         db.rollback()
-        error_msg = str(e)
-        logger.error(f"Ошибка при генерации курса: {error_msg}", exc_info=True)
-        
-        # Более детальная обработка ошибок
-        if "model" in error_msg.lower() and ("not found" in error_msg.lower() or "does not exist" in error_msg.lower()):
-            current_model = os.getenv("OPENAI_MODEL", "gpt-3.5-turbo")
-            error_msg = f"Модель '{current_model}' недоступна. Проверьте OPENAI_MODEL в .env файле. Попробуйте: gpt-3.5-turbo, gpt-4o, gpt-4o-mini"
-        elif "api key" in error_msg.lower() or "authentication" in error_msg.lower():
-            error_msg = "Неверный API ключ. Проверьте OPENAI_API_KEY в .env файле."
-        elif isinstance(e, (TimeoutError, APITimeoutError)) or "timed out" in error_msg.lower():
-            error_msg = "Модель не ответила вовремя. Попробуйте ещё раз через минуту."
-        elif "per-day" in error_msg.lower() or "per_day" in error_msg.lower():
-            # у бесплатных моделей OpenRouter есть суточный лимит: ждать минуты бесполезно
-            error_msg = "Дневной лимит бесплатной модели исчерпан, попробуйте завтра."
-        elif "429" in error_msg or "rate limit" in error_msg.lower():
-            error_msg = "Достигнут лимит запросов к ИИ-провайдеру. Подождите несколько минут и попробуйте снова."
-        
+        # Подробности только в лог; пользователю уходит понятный текст
+        logger.error(f"Ошибка при генерации курса: {e}", exc_info=True)
+
         return CourseGenerationResponse(
             success=False,
-            error=f"Ошибка при генерации курса: {error_msg}"
+            error=user_message(e, 'course')
         )
 
 
@@ -462,7 +449,8 @@ async def grade_exercise(request: ExerciseCheckRequest):
         result = ExerciseCheckResult(**result_data)
         return ExerciseCheckResponse(success=True, result=result)
     except Exception as e:
-        return ExerciseCheckResponse(success=False, error=str(e))
+        logger.error(f"Ошибка при проверке ответа: {e}", exc_info=True)
+        return ExerciseCheckResponse(success=False, error=user_message(e, 'grading'))
 
 
 @app.post("/api/ai/assistant/chat", response_model=AssistantChatResponse)
@@ -488,7 +476,8 @@ async def assistant_chat(request: AssistantChatRequest):
         )
         return AssistantChatResponse(success=True, reply=reply)
     except Exception as e:
-        return AssistantChatResponse(success=False, error=str(e))
+        logger.error(f"Ошибка ассистента: {e}", exc_info=True)
+        return AssistantChatResponse(success=False, error=user_message(e, 'assistant'))
 
 
 @app.post("/api/courses/generate-module-test", response_model=ModuleTestResponse)
@@ -508,7 +497,7 @@ async def generate_module_test(request: ModuleTestRequest):
         if not api_key:
             return ModuleTestResponse(
                 success=False,
-                error="OPENAI_API_KEY не установлен в переменных окружения"
+                error=NOT_CONFIGURED
             )
         
         # Генерируем тест для модуля
@@ -539,11 +528,10 @@ async def generate_module_test(request: ModuleTestRequest):
         )
     
     except Exception as e:
-        error_msg = str(e)
-        logger.error(f"Ошибка при генерации теста: {error_msg}", exc_info=True)
+        logger.error(f"Ошибка при генерации теста: {e}", exc_info=True)
         return ModuleTestResponse(
             success=False,
-            error=f"Ошибка при генерации теста: {error_msg}"
+            error=user_message(e, 'module_test')
         )
 
 
@@ -558,7 +546,7 @@ async def preview_course_structure(request: CourseGenerationRequest):
         if not api_key:
             return CourseStructureResponse(
                 success=False,
-                error="OPENAI_API_KEY не установлен в переменных окружения"
+                error=NOT_CONFIGURED
             )
 
         # Используем только шаг построения структуры
@@ -575,11 +563,10 @@ async def preview_course_structure(request: CourseGenerationRequest):
             structure=structure
         )
     except Exception as e:
-        error_msg = str(e)
-        logger.error(f"Ошибка при генерации структуры курса: {error_msg}", exc_info=True)
+        logger.error(f"Ошибка при генерации структуры курса: {e}", exc_info=True)
         return CourseStructureResponse(
             success=False,
-            error=f"Ошибка при генерации структуры: {error_msg}"
+            error=user_message(e, 'structure')
         )
 
 

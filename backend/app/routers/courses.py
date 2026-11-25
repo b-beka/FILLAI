@@ -12,6 +12,7 @@ from app.auth import get_current_user
 from app.db_models import User
 from app.services.titles import clean_title
 from app.models import ModuleTest
+from app.services.user_errors import CANNOT_ENROLL, LOGIN_REQUIRED, PRIVATE_COURSE
 import asyncio
 import logging
 import os
@@ -163,12 +164,12 @@ def get_course(
             if not (is_owner or is_enrolled):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN, 
-                    detail="Course is private. You need to enroll first."
+                    detail=PRIVATE_COURSE
                 )
         else:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required for private courses"
+                detail=LOGIN_REQUIRED
             )
     
     return course
@@ -278,7 +279,7 @@ def enroll_course(
     if not course.is_public and course.created_by != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cannot enroll in private course"
+            detail=CANNOT_ENROLL
         )
 
     exists = (
