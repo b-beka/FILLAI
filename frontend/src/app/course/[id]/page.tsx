@@ -313,6 +313,7 @@ function ModuleTest({ module }: { course: Course; module: Module }) {
               Собираю вопросы… {seconds} с
             </span>
             <span className="text-sm font-light text-ink/70">{waitHint(seconds)}</span>
+            <span className="text-xs font-light text-ink/60">Можно отменить — вопросы всё равно сохранятся</span>
             <button onClick={cancel} className={ghostButton}>
               Отменить
             </button>

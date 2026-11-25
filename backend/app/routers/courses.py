@@ -12,6 +12,7 @@ from app.auth import get_current_user
 from app.db_models import User
 from app.services.titles import clean_title
 from app.models import ModuleTest
+import asyncio
 import logging
 import os
 from pydantic import ValidationError
@@ -315,6 +316,43 @@ def valid_test(data) -> Optional[dict]:
     return parsed.model_dump()
 
 
+# По одной блокировке на модуль: в процессе одновременно собирается не больше одного теста модуля
+_test_locks: dict = {}
+
+
+def open_session() -> Session:
+    """Новая короткая сессия (в тестах подменяется): на время вызова модели основная сессия не держится"""
+    from app.database import SessionLocal
+
+    return SessionLocal()
+
+
+def read_stored_test(module_id: UUID) -> Optional[dict]:
+    db = open_session()
+    try:
+        row = db.query(CourseModule.test_json).filter(CourseModule.id == module_id).first()
+        return valid_test(row[0]) if row and row[0] else None
+    finally:
+        db.close()
+
+
+def save_test(module_id: UUID, result: dict) -> dict:
+    """Сохраняет тест, если его ещё нет; иначе возвращает уже сохранённый, а новый отбрасывает"""
+    db = open_session()
+    try:
+        module = db.query(CourseModule).filter(CourseModule.id == module_id).first()
+        if not module:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Модуль не найден")
+        existing = valid_test(module.test_json) if module.test_json else None
+        if existing:
+            return existing
+        module.test_json = result
+        db.commit()
+        return result
+    finally:
+        db.close()
+
+
 @router.get("/modules/{module_id}/test")
 async def module_test(
     module_id: UUID,
@@ -325,39 +363,47 @@ async def module_test(
     Доступ у автора курса и записанных пользователей."""
     module = db.query(CourseModule).filter(CourseModule.id == module_id).first()
     if not module:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Module not found")
+        db.close()
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Модуль не найден")
     course = module.course
     enrolled = (
         db.query(Enrollment)
         .filter(Enrollment.course_id == course.id, Enrollment.user_id == current_user.id)
         .first()
     )
-    if course.created_by != current_user.id and not enrolled:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нет доступа к тесту этого модуля")
-
+    allowed = course.created_by == current_user.id or enrolled is not None
     stored = valid_test(module.test_json) if module.test_json else None
+    info = {
+        "course_title": course.title,
+        "module_title": module.title,
+        "module_description": module.description or "",
+        "lessons": [{"title": lesson.title} for lesson in module.lessons],
+        "difficulty": course.level or "intermediate",
+    }
+    # Дальше ждём модель 30-40 секунд: отдаём соединение пулу, всё нужное уже прочитано
+    db.close()
+
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Нет доступа к тесту этого модуля")
     if stored:
         return stored
 
-    if not os.getenv("OPENAI_API_KEY"):
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Генерация тестов сейчас недоступна")
-    try:
-        generated = await get_test_generator().generate_module_tests(
-            course_title=course.title,
-            module_title=module.title,
-            module_description=module.description or "",
-            lessons=[{"title": lesson.title} for lesson in module.lessons],
-            difficulty=course.level or "intermediate",
-            strict=True,
-        )
-    except Exception:
-        logging.getLogger(__name__).exception("Не удалось собрать тест модуля %s", module_id)
-        generated = None
+    lock = _test_locks.setdefault(module_id, asyncio.Lock())
+    async with lock:
+        # Пока ждали очередь, другой запрос мог уже собрать тест
+        ready = read_stored_test(module_id)
+        if ready:
+            return ready
+        if not os.getenv("OPENAI_API_KEY"):
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Генерация тестов сейчас недоступна")
+        try:
+            generated = await get_test_generator().generate_module_tests(**info, strict=True)
+        except Exception:
+            logging.getLogger(__name__).exception("Не удалось собрать тест модуля %s", module_id)
+            generated = None
 
-    result = valid_test(generated) if isinstance(generated, dict) else None
-    if not result:
-        # Неудачную или битую сборку не сохраняем: следующий заход попробует заново
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Не удалось собрать тест. Попробуйте ещё раз")
-    module.test_json = result
-    db.commit()
-    return result
+        result = valid_test(generated) if isinstance(generated, dict) else None
+        if not result:
+            # Неудачную или битую сборку не сохраняем: следующий заход попробует заново
+            raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Не удалось собрать тест. Попробуйте ещё раз")
+        return save_test(module_id, result)

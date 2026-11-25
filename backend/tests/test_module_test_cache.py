@@ -35,7 +35,33 @@ def module(db, other_user):
     db.flush()
     db.add(Lesson(id=uuid.uuid4(), module_id=mod.id, title="Урок", content="{}", order=0))
     db.commit()
-    return mod
+    # Эндпоинт закрывает сессию запроса (в тестах это та же db), поэтому отдаём только id
+    from types import SimpleNamespace
+
+    return SimpleNamespace(id=mod.id, course_id=course.id)
+
+
+@pytest.fixture(autouse=True)
+def short_sessions(monkeypatch):
+    """Запись идёт в отдельной короткой сессии; считаем открытия и закрытия"""
+    from tests.conftest import TestingSessionLocal
+
+    log = {"opened": 0, "closed": 0}
+
+    def factory():
+        s = TestingSessionLocal()
+        log["opened"] += 1
+        orig = s.close
+
+        def close():
+            log["closed"] += 1
+            orig()
+
+        s.close = close
+        return s
+
+    monkeypatch.setattr(courses_router, "open_session", factory)
+    return log
 
 
 @pytest.fixture
@@ -73,7 +99,7 @@ def test_generates_saves_and_reuses(client, db, test_user, auth_headers, module,
     first = client.get(url(module), headers=auth_headers)
     assert first.status_code == 200
     assert len(first.json()["tests"]) == 3
-    db.refresh(module)
+    module = db.get(CourseModule, module.id)
     assert module.test_json["tests"][0]["question"] == "Вопрос 0"
 
     second = client.get(url(module), headers=auth_headers)
@@ -97,7 +123,7 @@ def test_model_failure_is_not_saved(client, db, test_user, auth_headers, module,
     r = client.get(url(module), headers=auth_headers)
     assert r.status_code == 502
     assert "boom" not in r.text
-    db.refresh(module)
+    module = db.get(CourseModule, module.id)
     assert module.test_json is None
 
 
@@ -115,13 +141,14 @@ def test_invalid_generation_is_not_saved(client, db, test_user, auth_headers, mo
     monkeypatch.setattr(courses_router, "get_test_generator", lambda: FakeGenerator(result=bad))
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     assert client.get(url(module), headers=auth_headers).status_code == 502
-    db.refresh(module)
+    module = db.get(CourseModule, module.id)
     assert module.test_json is None
 
 
 def test_corrupt_stored_test_is_regenerated(client, db, test_user, auth_headers, module, gen):
     enroll(db, test_user, module)
-    module.test_json = {"tests": [{"question": "q"}]}
+    stored = db.get(CourseModule, module.id)
+    stored.test_json = {"tests": [{"question": "q"}]}
     db.commit()
     assert client.get(url(module), headers=auth_headers).status_code == 200
     assert gen.calls == 1
@@ -157,3 +184,62 @@ def test_backfill_updates_only_matching_courses(db, test_user, other_user):
     assert all(m.test_json for m in course.modules)
     # повторный запуск ничего не ломает
     assert backfill(db, other_user, gold) == (0, 0)
+
+
+def test_request_session_released_before_model_call(client, db, test_user, auth_headers, module, monkeypatch, short_sessions):
+    enroll(db, test_user, module)
+    seen = {}
+
+    class Probe(FakeGenerator):
+        async def generate_module_tests(self, **kwargs):
+            seen["opened"], seen["closed"] = short_sessions["opened"], short_sessions["closed"]
+            seen["in_transaction"] = db.in_transaction()
+            return await super().generate_module_tests(**kwargs)
+
+    fake = Probe(result=GOOD)
+    monkeypatch.setattr(courses_router, "get_test_generator", lambda: fake)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    assert client.get(url(module), headers=auth_headers).status_code == 200
+    # к началу вызова модели короткие сессии закрыты, транзакция запроса завершена
+    assert seen["opened"] == seen["closed"]
+    assert seen["in_transaction"] is False
+    # запись прошла в свежей сессии и тоже закрыта
+    assert short_sessions["opened"] == short_sessions["closed"] > seen["opened"]
+    module = db.get(CourseModule, module.id)
+    assert module.test_json
+
+
+def test_concurrent_first_requests_generate_once(db, test_user, module, monkeypatch):
+    import asyncio
+
+    enroll(db, test_user, module)
+
+    class Slow(FakeGenerator):
+        async def generate_module_tests(self, **kwargs):
+            self.calls += 1
+            await asyncio.sleep(0.05)
+            return self.result
+
+    fake = Slow(result=GOOD)
+    monkeypatch.setattr(courses_router, "get_test_generator", lambda: fake)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    module_id, user = module.id, test_user
+
+    async def run():
+        return await asyncio.gather(
+            *[courses_router.module_test(module_id, db=db, current_user=user) for _ in range(3)]
+        )
+
+    results = asyncio.run(run())
+    assert fake.calls == 1
+    assert results[0] == results[1] == results[2]
+
+
+def test_save_keeps_existing_test(db, module):
+    other = {"tests": [dict(GOOD["tests"][0], question="Уже сохранён")]}
+    stored = db.get(CourseModule, module.id)
+    stored.test_json = other
+    db.commit()
+    assert courses_router.save_test(module.id, GOOD)["tests"][0]["question"] == "Уже сохранён"
+    db.expire_all()
+    assert db.get(CourseModule, module.id).test_json["tests"][0]["question"] == "Уже сохранён"
