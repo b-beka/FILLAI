@@ -1,32 +1,47 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type Course, type Level } from './api';
 import { useAuth } from './auth';
+import { clearPending, decide, loadPending, POLL_MS, savePending, titleBadge, type PendingRecord } from './pending';
 
 interface Pending {
   topic: string;
+  level: Level;
+  startedAt: number;
   error?: string;
+  resumed?: boolean; // найдено после перезагрузки: запроса в этой вкладке уже нет
 }
+
+type Files = { name: string; content: string }[];
 
 interface CoursesState {
   courses: Course[];
   loading: boolean;
   loaded: boolean; // список получен с сервера; пустой courses без этого флага ничего не значит
   pending: Pending | null;
+  ready: string | null; // id курса, который дособрался, пока страницу перезагружали
   reload: () => Promise<Course[]>; // свежий список, чтобы не ждать перерисовки
-  generate: (topic: string, level: Level, files?: { name: string; content: string }[]) => Promise<string | null>;
+  generate: (topic: string, level: Level, files?: Files) => Promise<string | null>;
+  retry: () => Promise<string | null>; // та же тема и уровень после сбоя
   dismissError: () => void;
+  dismissReady: () => void;
 }
 
 const CoursesContext = createContext<CoursesState | null>(null);
 
+const store = () => (typeof window === 'undefined' ? null : window.localStorage);
+
 export function CoursesProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
+  const userId = user?.id ? String(user.id) : null;
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [ready, setReady] = useState<string | null>(null);
+  const inflight = useRef(false); // запрос идёт в этой вкладке: опрашивать не нужно
+  const lastFiles = useRef<Files>([]);
 
   const reload = useCallback(async () => {
     setLoaded(false);
@@ -49,27 +64,101 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
     reload().catch(() => undefined);
   }, [reload]);
 
+  const forget = useCallback(() => {
+    const s = store();
+    if (s && userId) clearPending(s, userId);
+  }, [userId]);
+
   const generate = useCallback(
-    async (topic: string, level: Level, files: { name: string; content: string }[] = []) => {
-      setPending({ topic });
+    async (topic: string, level: Level, files: Files = []) => {
+      const rec: PendingRecord = { topic, level, startedAt: Date.now() };
+      lastFiles.current = files;
+      setReady(null);
+      setPending(rec);
+      inflight.current = true;
+      const s = store();
+      if (s && userId) savePending(s, userId, rec);
       try {
         const res = await api.generate(topic, level, files);
-        if (!res.success || !res.course) throw new Error(res.error || 'Не удалось создать курс');
+        if (!res.success || !res.course) throw new Error(res.error || 'Не удалось собрать курс. Попробуйте ещё раз.');
+        forget();
         await reload();
         setPending(null);
         return res.course.id;
       } catch (e) {
-        setPending({ topic, error: e instanceof Error ? e.message : 'Не удалось создать курс' });
+        forget();
+        setPending({ ...rec, error: e instanceof Error ? e.message : 'Не удалось собрать курс. Попробуйте ещё раз.' });
         return null;
+      } finally {
+        inflight.current = false;
       }
     },
-    [reload],
+    [reload, userId, forget],
   );
 
+  const retry = useCallback(async () => {
+    if (!pending) return null;
+    return generate(pending.topic, pending.level, lastFiles.current);
+  }, [pending, generate]);
+
+  // Страницу перезагрузили, пока курс собирался: показываем ожидание и спрашиваем список, пока курс не появится
+  useEffect(() => {
+    const s = store();
+    if (!s || !userId || inflight.current) return;
+    const rec = loadPending(s, userId);
+    if (!rec) return;
+    setPending({ ...rec, resumed: true });
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (!alive || inflight.current) return;
+      try {
+        const list = await api.myCourses();
+        if (!alive) return;
+        const d = decide(rec, list, Date.now());
+        if (d.kind === 'ready') {
+          setCourses(list);
+          setLoaded(true);
+          clearPending(s, userId);
+          setPending(null);
+          setReady(d.id);
+          return;
+        }
+        if (d.kind === 'gaveup') {
+          clearPending(s, userId);
+          setPending({ ...rec, resumed: true, error: 'Похоже, не получилось.' });
+          return;
+        }
+      } catch {
+        // сеть мигнула: попробуем в следующий раз
+      }
+      if (alive) timer = setTimeout(tick, POLL_MS);
+    };
+    tick();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [userId]);
+
+  // Отметка в заголовке вкладки, пока курс собирается или дособрался
+  const badge = pending && !pending.error ? 'pending' : ready ? 'ready' : null;
+  useEffect(() => {
+    if (!badge) return;
+    const base = document.title;
+    document.title = titleBadge(base, badge);
+    return () => {
+      document.title = titleBadge(document.title, null);
+    };
+  }, [badge]);
+
   const dismissError = useCallback(() => setPending(null), []);
+  const dismissReady = useCallback(() => setReady(null), []);
 
   return (
-    <CoursesContext.Provider value={{ courses, loading, loaded, pending, reload, generate, dismissError }}>{children}</CoursesContext.Provider>
+    <CoursesContext.Provider value={{ courses, loading, loaded, pending, ready, reload, generate, retry, dismissError, dismissReady }}>
+      {children}
+    </CoursesContext.Provider>
   );
 }
 

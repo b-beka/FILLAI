@@ -5,6 +5,7 @@ import { Icon } from './Icons';
 import type { Level } from '@/lib/api';
 import { LEVELS } from '@/lib/course';
 import { SPRING } from '@/lib/flightPath';
+import { ACCEPT, attachHint, MAX_CHARS, truncateFile } from '@/lib/attachments';
 import { u } from '@/lib/units';
 
 // Слой «поиск»: 676×58, лупа 31 слева, справа «+» и кнопка «>» (внутри строки, на самом краю)
@@ -24,7 +25,7 @@ export default function SearchBar({
 }) {
   const [menu, setMenu] = useState(false);
   const [level, setLevel] = useState<Level>('beginner');
-  const [files, setFiles] = useState<{ name: string; content: string }[]>([]);
+  const [files, setFiles] = useState<{ name: string; content: string; cut: boolean }[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
   const arrow = useRef<HTMLButtonElement>(null);
 
@@ -32,7 +33,7 @@ export default function SearchBar({
     e.preventDefault();
     const topic = value.trim();
     if (!topic || disabled) return;
-    onSubmit(topic, level, files, arrow.current?.getBoundingClientRect() ?? null);
+    onSubmit(topic, level, files.map(({ name, content }) => ({ name, content })), arrow.current?.getBoundingClientRect() ?? null);
     setFiles([]);
     setMenu(false);
   };
@@ -40,7 +41,7 @@ export default function SearchBar({
   const addFiles = async (list: FileList | null) => {
     if (!list) return;
     const read = await Promise.all(
-      Array.from(list).map(async (f) => ({ name: f.name, content: (await f.text()).slice(0, 20000) })),
+      Array.from(list).map(async (f) => ({ name: f.name, ...truncateFile(await f.text()) })),
     );
     setFiles((prev) => [...prev, ...read]);
   };
@@ -75,18 +76,19 @@ export default function SearchBar({
               ))}
             </div>
             <button type="button" onClick={() => fileInput.current?.click()} className="flex items-center font-light hover:text-panel-ink" style={{ gap: u(10) }}>
-              <Icon name="clip" size={u(20)} /> Прикрепить материалы (.txt, .md)
+              <Icon name="clip" size={u(20)} /> Прикрепить материалы {attachHint()}
             </button>
             {files.length > 0 && (
               <ul className="font-light text-panel-ink/80" style={{ marginTop: u(10), fontSize: u(14) }}>
-                {files.map((f) => (
-                  <li key={f.name} className="truncate">
+                {files.map((f, i) => (
+                  <li key={`${f.name}-${i}`} className={f.cut ? '' : 'truncate'}>
                     {f.name}
+                    {f.cut && <span role="status"> — обрезан до {MAX_CHARS.toLocaleString('ru-RU')} знаков, остальное не учтётся</span>}
                   </li>
                 ))}
               </ul>
             )}
-            <input ref={fileInput} type="file" multiple accept=".txt,.md,.csv,.json" className="hidden" onChange={(e) => addFiles(e.target.files)} />
+            <input ref={fileInput} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => addFiles(e.target.files)} />
           </div>
         )}
 
@@ -95,12 +97,23 @@ export default function SearchBar({
           <input
             value={value}
             onChange={(e) => onChange(e.target.value)}
-            placeholder="Изучить"
+            placeholder="Например: логарифмы для ЕНТ"
             aria-label="Что хотите изучить?"
             className="min-w-0 flex-1 bg-transparent font-normal outline-none placeholder:text-field-ink/60"
             style={{ marginLeft: u(19), fontSize: u(20) }}
             disabled={disabled}
           />
+          <button
+            type="button"
+            onClick={() => setMenu((m) => !m)}
+            aria-label={`Уровень: ${LEVELS.find((l) => l.id === level)?.label}. Изменить уровень и материалы`}
+            aria-expanded={menu}
+            className="level-chip shrink-0 rounded-full border border-field-ink/40 font-light transition hover:border-field-ink"
+            style={{ marginRight: u(10), padding: `${u(4)} ${u(12)}`, fontSize: u(15) }}
+          >
+            {LEVELS.find((l) => l.id === level)?.label}
+            {files.length > 0 && ` · файлов: ${files.length}`}
+          </button>
           <button
             type="button"
             onClick={() => setMenu((m) => !m)}

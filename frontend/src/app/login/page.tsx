@@ -35,7 +35,9 @@ function LoginForm() {
   const [error, setError] = useState('');
 
   const topic = params?.get('topic');
-  const destination = topic ? `/?topic=${encodeURIComponent(topic)}` : params?.get('next') || '/';
+  // next принимаем только как путь внутри сайта: «//host» и «https://…» уводили бы на чужой адрес
+  const next = params?.get('next');
+  const destination = topic ? `/?topic=${encodeURIComponent(topic)}` : next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
 
   // Уже вошли — на страницу входа незачем
   useEffect(() => {

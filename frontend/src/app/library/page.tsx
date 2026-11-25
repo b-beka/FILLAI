@@ -2,9 +2,12 @@
 
 import { cleanTitle } from '@/lib/titles';
 import Link from 'next/link';
+import { useRef, useState } from 'react';
 import PageFrame, { Card, Empty, button } from '@/components/PageFrame';
 import { Icon } from '@/components/Icons';
-import { api } from '@/lib/api';
+import ConfirmDelete from '@/components/ConfirmDelete';
+import { api, ApiError, type Course } from '@/lib/api';
+import type { NodeMenuTarget } from '@/lib/nodeMenu';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { LEVELS } from '@/lib/course';
@@ -14,14 +17,39 @@ export default function LibraryPage() {
   const { user, loading: authLoading } = useAuth();
   const { courses, loading, reload } = useCourses();
 
-  const remove = async (id: string, title: string) => {
-    if (!confirm(`Удалить курс «${title}»?`)) return;
-    await api.deleteCourse(id).catch(() => undefined);
-    await reload();
+  // Окно подтверждения того же вида, что и на графе: сбой остаётся в окне с «Повторить»
+  const [deleting, setDeleting] = useState<NodeMenuTarget | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const opener = useRef<Element | null>(null);
+
+  const ask = (c: Course) => {
+    opener.current = document.activeElement;
+    setNotice(null);
+    setDeleting({ kind: 'course', label: cleanTitle(c.title), categoryId: null, courses: [c], nodeIds: [`c-${c.id}`] });
+  };
+
+  const confirmDelete = async (c: Course) => {
+    try {
+      await api.deleteCourse(c.id);
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+    }
+    // Удаление уже прошло: сбой обновления окну не показываем (повтор дал бы 404)
+    try {
+      await reload();
+    } catch {
+      setNotice('Курс удалён, но список не обновился. Обновите страницу.');
+    }
+    setDeleting(null);
   };
 
   return (
     <PageFrame title="Библиотека">
+      {notice && (
+        <p role="alert" className="mb-4 rounded-2xl bg-black/20 px-4 py-3 text-sm font-light text-ink ring-1 ring-white/10">
+          {notice}
+        </p>
+      )}
       {!authLoading && !user ? (
         <Empty>
           <Link href="/login" className="underline">
@@ -55,10 +83,10 @@ export default function LibraryPage() {
                       .join(' · ')}
                   </span>
                   <span className="flex gap-3">
-                    <Link href={`/?course=${c.id}`} className="hover:text-ink" title="Показать на графе">
-                      <Icon name="link" size={18} />
+                    <Link href={`/?course=${c.id}`} className="hover:text-ink" title="Показать на графе" aria-label="Показать на графе">
+                      <Icon name="map" size={18} />
                     </Link>
-                    <button onClick={() => remove(c.id, cleanTitle(c.title))} className="hover:text-ink" title="Удалить">
+                    <button onClick={() => ask(c)} className="hover:text-ink" title="Удалить" aria-label={`Удалить курс «${cleanTitle(c.title)}»`}>
                       <Icon name="trash" size={18} />
                     </button>
                   </span>
@@ -68,6 +96,7 @@ export default function LibraryPage() {
           })}
         </div>
       )}
+      {deleting && <ConfirmDelete target={deleting} returnFocus={opener.current} onCancel={() => setDeleting(null)} onConfirm={() => confirmDelete(deleting.courses[0])} />}
     </PageFrame>
   );
 }

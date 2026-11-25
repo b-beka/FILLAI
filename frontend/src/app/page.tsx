@@ -11,6 +11,7 @@ import TrainingPanel from '@/components/TrainingPanel';
 import NodeMenu, { type MenuItem } from '@/components/NodeMenu';
 import ConfirmDelete from '@/components/ConfirmDelete';
 import ColorPicker from '@/components/ColorPicker';
+import { Banner, BannerButton, GenerationStatus } from '@/components/HomeNotices';
 import { api, ApiError, type Course, type Level, type Skills } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
@@ -43,8 +44,8 @@ const cleanOwn = (s: NodeStyle | undefined): NodeStyle | null => (s && styleToCs
 function Home() {
   const router = useRouter();
   const params = useSearchParams();
-  const { user } = useAuth();
-  const { courses, loaded, pending, generate, dismissError, reload } = useCourses();
+  const { user, loading: authLoading } = useAuth();
+  const { courses, loaded, pending, ready, generate, retry, dismissError, dismissReady, reload } = useCourses();
   const { prefs, update } = usePreferences();
   // Свежая карта позиций: два быстрых отпускания не должны затереть друг друга
   const positions = useRef(prefs.positions);
@@ -71,12 +72,16 @@ function Home() {
   const [menu, setMenu] = useState<{ target: NodeMenuTarget; at: Point } | null>(null);
   const [deleting, setDeleting] = useState<NodeMenuTarget | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Без входа: короткая плашка с кнопкой вместо мгновенного ухода на страницу входа. topic и next уйдут в адрес входа
+  const [loginAsk, setLoginAsk] = useState<{ topic?: string; next?: string } | null>(null);
+  // После входа с ?topic=: подсказка нажать стрелку
+  const [topicHint, setTopicHint] = useState(false);
   // Панель цвета и живой предпросмотр: пока человек двигает ползунок, граф красится, а настройки не пишутся
   const [picker, setPicker] = useState<{ target: NodeMenuTarget; at: Point } | null>(null);
   const [preview, setPreview] = useState<{ id: string; style: NodeStyle | null } | null>(null);
   const menuOpener = useRef<Element | null>(null); // узел, с которого открыто меню: туда вернётся фокус после окна
 
-  // Нет ключа AI — сразу говорим, куда его вписать, а не после неудачной генерации
+  // Нет ключа AI — предупреждаем сразу, а не после неудачной генерации (где лежит ключ, написано в README и логе сервера)
   useEffect(() => {
     api.health().then((h) => setAiReady(h.ai_ready !== false)).catch(() => {});
   }, []);
@@ -169,9 +174,24 @@ function Home() {
   // Тема, введённая до входа в аккаунт (см. /login?topic=)
   useEffect(() => {
     const t = params?.get('topic');
-    if (t) setTopic(t);
+    if (t) {
+      setTopic(t);
+      setTopicHint(true);
+      // Строка в фокусе, но не на телефоне: там это поднимет клавиатуру
+      if (!window.matchMedia('(pointer: coarse)').matches) requestAnimationFrame(() => document.querySelector<HTMLElement>('.search input')?.focus());
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Вернулись со страницы входа через «Мои уровни»: открываем уровни
+  const wantLevels = useRef(params?.get('levels') === '1');
+  useEffect(() => {
+    if (!wantLevels.current || !user) return;
+    wantLevels.current = false;
+    setLevels('levels');
+    router.replace('/', { scroll: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   useEffect(() => {
     setShowProgress(false);
@@ -233,7 +253,7 @@ function Home() {
   // Вход в уровни снимает выбор курса (перетаскивание клик не вызывает)
   const enterLevels = (next: (v: Levels) => Levels) => {
     if (!user) {
-      router.push('/login');
+      if (!authLoading) setLoginAsk({ next: '/?levels=1' });
       return;
     }
     setLevels(next);
@@ -280,9 +300,11 @@ function Home() {
 
   const onSubmit = async (t: string, level: Level, files: { name: string; content: string }[], from: DOMRect | null) => {
     if (!user) {
-      router.push(`/login?topic=${encodeURIComponent(t)}`);
+      if (!authLoading) setLoginAsk({ topic: t });
       return;
     }
+    setLoginAsk(null);
+    setTopicHint(false);
     if (submitting.current) return; // двойной клик — один полёт и один запрос
     submitting.current = true;
     setLevels('graph'); // стрелке нужен обычный граф: узел pending на кольцах не показан
@@ -296,6 +318,24 @@ function Home() {
     } finally {
       submitting.current = false;
     }
+  };
+
+  // «Повторить»: та же тема и уровень
+  const onRetry = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
+    setLevels('graph');
+    try {
+      const id = await retry();
+      if (id) select(id);
+    } finally {
+      submitting.current = false;
+    }
+  };
+
+  const goLogin = () => {
+    if (!loginAsk) return;
+    router.push(loginAsk.topic ? `/login?topic=${encodeURIComponent(loginAsk.topic)}` : `/login?next=${encodeURIComponent(loginAsk.next ?? '/')}`);
   };
 
   // Узлы графа: вы → сферы → подтемы → курсы. Подтема с одним курсом узла не получает.
@@ -546,6 +586,17 @@ function Home() {
         </LivingGraph>
       </Stage>
 
+      {!levelsOpen && (
+        <button
+          onClick={toggleLevels}
+          className="node absolute flex items-center rounded-full transition hover:brightness-110"
+          style={{ right: `calc(${u(28 + 44 + 12)})`, top: u(28), height: `max(36px, ${u(44)})`, gap: u(8), padding: `0 ${u(18)}`, fontSize: `max(14px, ${u(16)})` }}
+        >
+          <Icon name="trending" size={u(20)} strokeWidth={1.6} />
+          Мои уровни
+        </button>
+      )}
+
       {levelsOpen && (
         <div
           role="status"
@@ -594,42 +645,51 @@ function Home() {
         const live = menuFor(deleting.nodeIds[0], fullTree) ?? deleting;
         return <ConfirmDelete target={live} returnFocus={menuOpener.current} onCancel={() => setDeleting(null)} onConfirm={() => performDelete(live)} />;
       })()}
-      {notice && (
-        <div role="status" className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-panel-ink" style={{ bottom: u(180), gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(16), maxWidth: u(676) }}>
+      {notice ? (
+        <Banner onClose={() => setNotice(null)}>
           <span className="font-light">{notice}</span>
-          <button onClick={() => setNotice(null)} aria-label="Закрыть" className="shrink-0 hover:opacity-70">
-            <Icon name="close" size={u(18)} />
-          </button>
-        </div>
-      )}
-
-      {!aiReady && !pending?.error && (
-        <div
-          role="status"
-          className="panel absolute left-1/2 -translate-x-1/2 text-panel-ink"
-          style={{ bottom: u(180), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(15), maxWidth: u(676) }}
+        </Banner>
+      ) : pending?.error ? (
+        <Banner role="alert" onClose={dismissError} action={<BannerButton onClick={onRetry}>{pending.resumed ? 'Попробовать снова' : 'Повторить'}</BannerButton>}>
+          <span className="font-light">{pending.resumed ? 'Похоже, не получилось.' : pending.error}</span>
+        </Banner>
+      ) : pending ? (
+        <GenerationStatus topic={pending.topic} startedAt={pending.startedAt} resumed={pending.resumed} />
+      ) : ready ? (
+        <Banner
+          onClose={dismissReady}
+          action={
+            <BannerButton
+              onClick={() => {
+                select(ready);
+                dismissReady();
+              }}
+            >
+              Курс готов — открыть
+            </BannerButton>
+          }
         >
-          <p>Генерация курсов выключена: не задан ключ AI.</p>
-          <p className="font-light opacity-80">
-            Впишите его в <code>FillAI-official\backend\.env</code> в строку <code>OPENAI_API_KEY=</code> и перезапустите бэкенд.
-          </p>
-        </div>
-      )}
+          <span className="font-light">{cleanTitle(courses.find((c) => c.id === ready)?.title ?? '') || 'Новый курс'}</span>
+        </Banner>
+      ) : loginAsk ? (
+        <Banner onClose={() => setLoginAsk(null)} action={<BannerButton onClick={goLogin}>Войти</BannerButton>}>
+          <span className="font-light">Войдите, чтобы сохранить курс</span>
+        </Banner>
+      ) : topicHint && topic.trim() ? (
+        <Banner>
+          <span className="font-light">Нажмите →, чтобы собрать курс</span>
+        </Banner>
+      ) : !aiReady ? (
+        <Banner>
+          <span className="font-light">Сборка курсов сейчас недоступна. Мы уже знаем об этом: попробуйте позже.</span>
+        </Banner>
+      ) : (!user && !authLoading) || (user && loaded && courses.length === 0) ? (
+        <Banner>
+          <span className="font-light">Напишите тему — за несколько минут соберём мини-курс: конспект, видео, задания и тест</span>
+        </Banner>
+      ) : null}
 
-      {pending?.error && (
-        <div
-          role="alert"
-          className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-panel-ink"
-          style={{ bottom: u(180), gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: u(16), maxWidth: u(676) }}
-        >
-          <span className="font-light">{pending.error}</span>
-          <button onClick={dismissError} aria-label="Закрыть" className="shrink-0 hover:opacity-70">
-            <Icon name="close" size={u(18)} />
-          </button>
-        </div>
-      )}
-
-      <SearchBar value={topic} onChange={setTopic} onSubmit={onSubmit} disabled={!!pending && !pending.error} launched={!!flight && !arrowBack} />
+      <SearchBar value={topic} onChange={(v) => { setTopic(v); setTopicHint(false); setLoginAsk(null); }} onSubmit={onSubmit} disabled={!!pending && !pending.error} launched={!!flight && !arrowBack} />
     </div>
   );
 }
