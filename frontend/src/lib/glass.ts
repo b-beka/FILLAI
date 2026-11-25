@@ -17,7 +17,7 @@ export const SLOW_FRAME_MS = 22;
 // Не больше стольких точек в одной карте: огромная панель не съест память и время
 const MAX_MAP_PIXELS = 160_000;
 // Самое сильное смещение (scale фильтра) при силе 100; реальный сдвиг пикселя вдвое меньше
-const MAX_SCALE = 70;
+const MAX_SCALE = 110;
 
 // Ширина «фаски»: полоса у края, где стекло изогнуто. Глубже неё стекло плоское
 export function bevelWidth(w: number, h: number): number {
@@ -91,11 +91,12 @@ export function buildMap(w: number, h: number, r: number, res: number): { width:
   return { width, height, data };
 }
 
-// scale для feDisplacementMap: сила 0..100, не больше двух фасок, чтобы выборка не ушла за центр
+// scale для feDisplacementMap: сила 0..100. Не больше трёх фасок: сдвиг у края до полутора фасок,
+// фасок не больше половины короткой стороны, поэтому выборка остаётся внутри панели
 export function displacementScale(strength: number, bevel: number, quality: Quality): number {
   const s = Math.min(100, Math.max(0, Number.isFinite(strength) ? strength : 0));
   if (s === 0) return 0;
-  return Math.min((s / 100) * MAX_SCALE, 2 * bevel) * QUALITY[quality].strength;
+  return Math.min((s / 100) * MAX_SCALE, 3 * bevel) * QUALITY[quality].strength;
 }
 
 // Красный загибается сильнее синего: лёгкая радуга у краёв, где смещение велико

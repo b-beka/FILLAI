@@ -25,6 +25,10 @@ const RESIZE_SETTLE_MS = 160;
 const SCAN_DELAY_MS = 120;
 const MAX_FILTERS = 32;
 const MAX_MAPS = 48;
+// Запас области фильтра за правым и нижним краем, пикселей
+const PAD = 512;
+// Пауза между кадрами длиннее этой — вкладка была скрыта или окно свёрнуто: замер не считаем
+const MAX_FRAME_GAP_MS = 250;
 // Для оценки скорости нужен хотя бы такой кусок перетаскивания
 const MIN_SAMPLE_FRAMES = 30;
 
@@ -79,16 +83,20 @@ function createFilter(defs: Element, key: string, w: number, h: number, r: numbe
   if (!url) return null;
   const el = node('filter', {
     id: key,
+    // Область с запасом: пока размер анимируется (ширина сайдбара), старый фильтр не обрезает фон
     x: 0,
     y: 0,
-    width: w,
-    height: h,
+    width: w + Math.max(w, PAD),
+    height: h + Math.max(h, PAD),
     filterUnits: 'userSpaceOnUse',
     primitiveUnits: 'userSpaceOnUse',
     // Карта читается как есть, без перевода в линейное пространство: 128 остаётся «без смещения»
     'color-interpolation-filters': 'sRGB',
   }, defs);
-  node('feImage', { href: url, x: 0, y: 0, width: w, height: h, preserveAspectRatio: 'none', result: 'map' }, el);
+  // За пределами карты нейтральный серый (128): там фон проходит без смещения, а не уезжает до упора
+  node('feFlood', { 'flood-color': 'rgb(128,128,128)', result: 'neutral' }, el);
+  node('feImage', { href: url, x: 0, y: 0, width: w, height: h, preserveAspectRatio: 'none', result: 'img' }, el);
+  node('feComposite', { in: 'img', in2: 'neutral', operator: 'over', result: 'map' }, el);
   const maps: SVGFEDisplacementMapElement[] = [];
   const shift = (result: string) =>
     maps[maps.push(node('feDisplacementMap', { in: 'SourceGraphic', in2: 'map', scale: 0, xChannelSelector: 'R', yChannelSelector: 'G', result }, el)) - 1];
@@ -230,14 +238,17 @@ function startRefraction(initialStrength: number) {
   let raf = 0;
   let last = 0;
   let frames: number[] = [];
+  let spoiled = false;
   const tick = (t: number) => {
-    if (last) frames.push(t - last);
+    if (document.hidden || (last && t - last > MAX_FRAME_GAP_MS)) spoiled = true;
+    else if (last) frames.push(t - last);
     last = t;
     raf = requestAnimationFrame(tick);
   };
   const onDown = () => {
     if (raf || quality === 2) return;
     frames = [];
+    spoiled = false;
     last = 0;
     raf = requestAnimationFrame(tick);
   };
@@ -247,7 +258,8 @@ function startRefraction(initialStrength: number) {
     raf = 0;
     // Первые кадры после нажатия бывают длинными из-за обработки клика: их не считаем
     const sample = frames.slice(3);
-    if (sample.length < MIN_SAMPLE_FRAMES) return;
+    // Вкладка уходила в фон: кадры не про стекло, качество не трогаем
+    if (spoiled || sample.length < MIN_SAMPLE_FRAMES) return;
     const avg = sample.reduce((a, b) => a + b, 0) / sample.length;
     setQuality(nextQuality(quality, avg));
   };

@@ -26,7 +26,7 @@ export interface Prefs {
 }
 export type PrefsUpdate = Partial<Prefs>;
 
-export const DEFAULT_PREFS: Prefs = { theme: 'silver', glassBlur: 20, glassRefraction: 60, graphMode: 'free', positions: {}, nodeStyles: {} };
+export const DEFAULT_PREFS: Prefs = { theme: 'silver', glassBlur: 8, glassRefraction: 60, graphMode: 'free', positions: {}, nodeStyles: {} };
 export const BLUR_MIN = 0;
 export const BLUR_MAX = 40;
 export const REFRACTION_MIN = 0;

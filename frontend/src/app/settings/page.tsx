@@ -43,7 +43,7 @@ export default function SettingsPage() {
   const { prefs, update, saveError } = usePreferences();
   const [cleared, setCleared] = useState(false);
   // Поддержку узнаём только в браузере: на сервере разметка должна совпасть
-  const [refracts, setRefracts] = useState(true);
+  const [refracts, setRefracts] = useState<boolean | null>(null);
   useEffect(() => setRefracts(browserRefracts()), []);
   const hasPositions = Object.keys(prefs.positions).length > 0;
 
@@ -100,9 +100,11 @@ export default function SettingsPage() {
           <Row
             label="Преломление"
             hint={
-              refracts
-                ? 'Насколько края стекла изгибают фон. Заметнее при небольшом размытии. 0 выключает.'
-                : 'Насколько края стекла изгибают фон. В этом браузере работает только размытие: преломление есть в Chrome и Edge.'
+              refracts === null
+                ? 'Насколько края стекла изгибают фон.'
+                : refracts
+                  ? 'Насколько края стекла изгибают фон. Заметнее при небольшом размытии. 0 выключает.'
+                  : 'Насколько края стекла изгибают фон. В этом браузере работает только размытие: преломление есть в Chrome и Edge.'
             }
             htmlFor="glass-refraction"
           >

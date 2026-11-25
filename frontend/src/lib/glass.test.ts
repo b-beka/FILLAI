@@ -111,10 +111,12 @@ describe('buildMap', () => {
 });
 
 describe('displacementScale', () => {
-  it('0 выключает, сила растёт с настройкой и не больше двух фасок', () => {
+  it('0 выключает, сила растёт с настройкой и не больше трёх фасок', () => {
     expect(displacementScale(0, 40, 0)).toBe(0);
     expect(displacementScale(30, 40, 0)).toBeLessThan(displacementScale(60, 40, 0));
-    expect(displacementScale(100, 10, 0)).toBeLessThanOrEqual(20);
+    expect(displacementScale(100, 10, 0)).toBeLessThanOrEqual(30);
+    // Сила 60 на обычной панели заметна: сдвиг у края не меньше 30 пикселей
+    expect(displacementScale(60, 40, 0) / 2).toBeGreaterThanOrEqual(30);
     expect(displacementScale(150, 1000, 0)).toBe(displacementScale(100, 1000, 0));
     expect(displacementScale(-5, 40, 0)).toBe(0);
   });
