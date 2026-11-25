@@ -278,6 +278,7 @@ class ProgressResponse(BaseModel):
     progress_percent: int
     completed_lessons: int
     total_lessons: int
+    completed_lesson_ids: List[UUID] = []
     last_accessed: Optional[datetime] = None
     completed_at: Optional[datetime] = None
 

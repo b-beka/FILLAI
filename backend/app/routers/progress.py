@@ -178,15 +178,20 @@ def get_course_progress(
             detail="Not enrolled in this course"
         )
     
-    completed_lessons = db.query(StudentProgress).filter(
-        StudentProgress.enrollment_id == enrollment.id
-    ).count()
+    # Уникальные пройденные уроки: по ним экран курса отмечает уроки после перезагрузки
+    completed_ids = [
+        row[0] for row in db.query(StudentProgress.lesson_id).filter(
+            StudentProgress.enrollment_id == enrollment.id
+        ).distinct().all()
+    ]
+    completed_lessons = len(completed_ids)
     
     total_lessons = db.query(Lesson).join(CourseModule).filter(
         CourseModule.course_id == course_id
     ).count()
     
     return {
+        "completed_lesson_ids": completed_ids,
         "course_id": course_id,
         "progress_percent": enrollment.progress_percent,
         "completed_lessons": completed_lessons,
