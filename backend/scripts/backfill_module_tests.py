@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.db_models import Course, User
 from app.models import ModuleTest
+from app.services.titles import clean_title
 from scripts.seed_example_course import GOLD_PATH
 
 
@@ -19,12 +20,14 @@ def backfill(db: Session, user: User, gold: dict) -> tuple[int, int]:
     """Кладёт тесты из JSON в модули курсов пользователя с тем же названием.
     Возвращает (курсов, модулей обновлено)."""
     course_src = gold["course"]
-    by_title = {m["title"]: m["test"] for m in course_src["modules"]}
-    courses = db.query(Course).filter(Course.created_by == user.id, Course.title == course_src["title"]).all()
+    # Названия сравниваем очищенными с обеих сторон: в базе они уже без эмодзи и номеров
+    by_title = {clean_title(m["title"]): m["test"] for m in course_src["modules"]}
+    wanted = clean_title(course_src["title"])
+    courses = [c for c in db.query(Course).filter(Course.created_by == user.id).all() if clean_title(c.title) == wanted]
     modules = 0
     for course in courses:
         for module in course.modules:
-            test = by_title.get(module.title)
+            test = by_title.get(clean_title(module.title))
             if test:
                 module.test_json = ModuleTest(**test).model_dump()
                 modules += 1

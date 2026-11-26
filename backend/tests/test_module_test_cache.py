@@ -186,6 +186,32 @@ def test_backfill_updates_only_matching_courses(db, test_user, other_user):
     assert backfill(db, other_user, gold) == (0, 0)
 
 
+def test_backfill_matches_cleaned_titles(db, test_user):
+    import json
+    from pathlib import Path
+
+    from app.services.titles import clean_title
+    from scripts.backfill_module_tests import backfill
+    from scripts.seed_example_course import seed
+
+    gold = json.loads((Path(__file__).parents[1] / "app/examples/gold_course.json").read_text(encoding="utf-8"))
+    course = seed(db, test_user, gold)
+    # В базе названия чистые, в эталоне с номером и эмодзи
+    for m in course.modules:
+        m.title = clean_title(m.title)
+        m.test_json = None
+    course.title = clean_title(course.title)
+    db.commit()
+    dirty = json.loads(json.dumps(gold))
+    for i, m in enumerate(dirty["course"]["modules"]):
+        m["title"] = f"Модуль {i + 1}: {clean_title(m['title'])} 🛠️"
+    dirty["course"]["title"] = clean_title(dirty["course"]["title"]) + " 🎨"
+
+    assert backfill(db, test_user, dirty) == (1, len(gold["course"]["modules"]))
+    db.refresh(course)
+    assert all(m.test_json for m in course.modules)
+
+
 def test_request_session_released_before_model_call(client, db, test_user, auth_headers, module, monkeypatch, short_sessions):
     enroll(db, test_user, module)
     seen = {}
