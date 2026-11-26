@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Course } from './api';
 import { buildTree } from './tree';
-import { confirmCopy, menuFor, nameMatches, pluralCourses, pruneStale } from './nodeMenu';
+import { canPrune, confirmCopy, menuFor, nameMatches, pluralCourses, pruneStale } from './nodeMenu';
 
 const cat = (id: string, label: string, parent?: { id: string; label: string }) => ({ id, label, icon: 'book', parent: parent ? { id: parent.id, label: parent.label, icon: 'book' } : null });
 const course = (id: string, n: number, category: Course['category']): Course => ({
@@ -119,6 +119,19 @@ describe('nameMatches', () => {
     expect(nameMatches('Програм', 'Программирование')).toBe(false);
     expect(nameMatches('', '')).toBe(false);
     expect(nameMatches('Большая   сфера', 'большая сфера')).toBe(true);
+  });
+});
+
+describe('canPrune', () => {
+  const a = [{ id: 'a' }];
+  it('чистим только после успешной перезагрузки вошедшего пользователя', () => {
+    expect(canPrune({ signedIn: true, reloaded: true, before: 2, fresh: a })).toBe(true);
+    expect(canPrune({ signedIn: true, reloaded: false, before: 2, fresh: a })).toBe(false);
+    expect(canPrune({ signedIn: false, reloaded: true, before: 2, fresh: a })).toBe(false);
+  });
+  it('пустой список при известных курсах не повод стирать данные', () => {
+    expect(canPrune({ signedIn: true, reloaded: true, before: 2, fresh: [] })).toBe(false);
+    expect(canPrune({ signedIn: true, reloaded: true, before: 0, fresh: [] })).toBe(true);
   });
 });
 

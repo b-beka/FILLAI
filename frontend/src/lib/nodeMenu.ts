@@ -89,6 +89,12 @@ function liveNodeIds(courses: Course[]): Set<string> {
   return ids;
 }
 
+// Можно ли чистить позиции и цвета: список получен с сервера, пользователь вошёл, пустой ответ при известных курсах не принимаем
+export function canPrune(o: { signedIn: boolean; reloaded: boolean; before: number; fresh: { id: string }[] }): boolean {
+  if (!o.signedIn || !o.reloaded) return false;
+  return !(o.fresh.length === 0 && o.before > 0);
+}
+
 // После удаления: позиции и цвета узлов sp-/st-/c-, которых уже нет в дереве оставшихся курсов, убираются.
 // Это и опустевшая сфера, и подтема, потерявшая второй курс. Прочие ключи (me, pending) не трогаем
 export function pruneStale(courses: Course[], positions: Positions, nodeStyles: NodeStyles) {

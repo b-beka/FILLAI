@@ -9,7 +9,7 @@ import PageFrame, { Card, Empty, button } from '@/components/PageFrame';
 import { Icon } from '@/components/Icons';
 import ConfirmDelete from '@/components/ConfirmDelete';
 import { api, ApiError, type Course } from '@/lib/api';
-import { pruneStale, type NodeMenuTarget } from '@/lib/nodeMenu';
+import { canPrune, pruneStale, type NodeMenuTarget } from '@/lib/nodeMenu';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { LEVELS } from '@/lib/course';
@@ -19,6 +19,10 @@ export default function LibraryPage() {
   const { user, loading: authLoading } = useAuth();
   const { courses, loading, reload } = useCourses();
   const { prefs, update } = usePreferences();
+  const prefsRef = useRef(prefs); // свежие настройки на момент чистки, а не на момент рендера
+  prefsRef.current = prefs;
+  const coursesRef = useRef(courses);
+  coursesRef.current = courses;
 
   // Окно подтверждения того же вида, что и на графе: сбой остаётся в окне с «Повторить»
   const [deleting, setDeleting] = useState<NodeMenuTarget | null>(null);
@@ -38,16 +42,18 @@ export default function LibraryPage() {
       if (!(e instanceof ApiError && e.status === 404)) throw e;
     }
     // Удаление уже прошло: сбой обновления окну не показываем (повтор дал бы 404)
-    let fresh: Course[];
+    const before = coursesRef.current.length;
+    let fresh: Course[] | null = null;
     try {
       fresh = await reload();
     } catch {
-      fresh = courses.filter((x) => x.id !== c.id);
       setNotice('Курс удалён, но список не обновился. Обновите страницу.');
     }
-    // Позиции и цвета узлов удалённого курса (и опустевшей сферы) и место в курсе больше не нужны
-    const pruned = pruneStale(fresh, prefs.positions, prefs.nodeStyles);
-    if (pruned.changed) update({ positions: pruned.positions, nodeStyles: pruned.nodeStyles });
+    // Позиции и цвета удалённого курса убираем только после успешной перезагрузки
+    if (fresh && canPrune({ signedIn: !!user, reloaded: true, before, fresh })) {
+      const pruned = pruneStale(fresh, prefsRef.current.positions, prefsRef.current.nodeStyles);
+      if (pruned.changed) update({ positions: pruned.positions, nodeStyles: pruned.nodeStyles });
+    }
     try {
       forgetLast(window.localStorage, c.id);
     } catch {}

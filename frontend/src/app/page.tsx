@@ -20,7 +20,7 @@ import { TopicIcon } from '@/lib/topicIcons';
 import { homePoints, isNested, LEVEL_LABEL, levelScene, NODE_LOOK, radialLayout, rememberPositions, type LevelEntry } from '@/lib/layout';
 import { usePreferences } from '@/lib/preferences';
 import { buildTree, type SphereGroup } from '@/lib/tree';
-import { menuFor, pruneStale, type NodeMenuTarget } from '@/lib/nodeMenu';
+import { canPrune, menuFor, pruneStale, type NodeMenuTarget } from '@/lib/nodeMenu';
 import { edgeColor, parentMap, resolveStyle, sameStyle, styleToCss, type NodeStyle } from '@/lib/nodeStyle';
 import { u } from '@/lib/units';
 import { loadLast } from '@/lib/courseNav';
@@ -151,16 +151,19 @@ function Home() {
     }
     // Удаление уже прошло: сбой перезагрузки окну не показываем (повтор дал бы 404), но человеку говорим
     let fresh: Course[];
+    let reloaded = true;
+    const before = coursesRef.current.length;
     try {
       fresh = await reload();
       setNotice(null);
     } catch {
+      reloaded = false;
       const gone = new Set(t.courses.map((c) => c.id));
       fresh = coursesRef.current.filter((c) => !gone.has(c.id));
       setNotice('Удалено, но список не обновился. Обновите страницу.');
     }
-    const pruned = pruneStale(fresh, positions.current, styles.current);
-    if (pruned.changed) {
+    const pruned = canPrune({ signedIn: !!user, reloaded, before, fresh }) ? pruneStale(fresh, positions.current, styles.current) : null;
+    if (pruned?.changed) {
       positions.current = pruned.positions;
       styles.current = pruned.nodeStyles;
       update({ positions: pruned.positions, nodeStyles: pruned.nodeStyles });
