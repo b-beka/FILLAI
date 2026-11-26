@@ -3,11 +3,13 @@
 import { cleanTitle } from '@/lib/titles';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
+import { usePreferences } from '@/lib/preferences';
+import { forgetLast } from '@/lib/courseNav';
 import PageFrame, { Card, Empty, button } from '@/components/PageFrame';
 import { Icon } from '@/components/Icons';
 import ConfirmDelete from '@/components/ConfirmDelete';
 import { api, ApiError, type Course } from '@/lib/api';
-import type { NodeMenuTarget } from '@/lib/nodeMenu';
+import { pruneStale, type NodeMenuTarget } from '@/lib/nodeMenu';
 import { useAuth } from '@/lib/auth';
 import { useCourses } from '@/lib/courses';
 import { LEVELS } from '@/lib/course';
@@ -16,6 +18,7 @@ import { LEVELS } from '@/lib/course';
 export default function LibraryPage() {
   const { user, loading: authLoading } = useAuth();
   const { courses, loading, reload } = useCourses();
+  const { prefs, update } = usePreferences();
 
   // Окно подтверждения того же вида, что и на графе: сбой остаётся в окне с «Повторить»
   const [deleting, setDeleting] = useState<NodeMenuTarget | null>(null);
@@ -35,11 +38,19 @@ export default function LibraryPage() {
       if (!(e instanceof ApiError && e.status === 404)) throw e;
     }
     // Удаление уже прошло: сбой обновления окну не показываем (повтор дал бы 404)
+    let fresh: Course[];
     try {
-      await reload();
+      fresh = await reload();
     } catch {
+      fresh = courses.filter((x) => x.id !== c.id);
       setNotice('Курс удалён, но список не обновился. Обновите страницу.');
     }
+    // Позиции и цвета узлов удалённого курса (и опустевшей сферы) и место в курсе больше не нужны
+    const pruned = pruneStale(fresh, prefs.positions, prefs.nodeStyles);
+    if (pruned.changed) update({ positions: pruned.positions, nodeStyles: pruned.nodeStyles });
+    try {
+      forgetLast(window.localStorage, c.id);
+    } catch {}
     setDeleting(null);
   };
 

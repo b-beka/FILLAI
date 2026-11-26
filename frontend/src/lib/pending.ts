@@ -16,6 +16,7 @@ export interface StorageLike {
 
 export const POLL_MS = 15_000; // как часто спрашиваем список курсов после перезагрузки
 export const GIVE_UP_MS = 600_000; // 10 минут: дальше ждать бессмысленно
+export const RESUMED_GIVE_UP_MS = 360_000; // после перезагрузки запроса уже нет: ждём не дольше 6 минут от старта
 const SKEW_MS = 2_000; // запас на расхождение часов клиента и сервера
 const LEVELS = ['beginner', 'intermediate', 'advanced'];
 const key = (userId: string) => `fillai.pending.${userId}`;
@@ -50,7 +51,7 @@ const created = (iso: string) => Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? is
 export type Decision = { kind: 'waiting' } | { kind: 'ready'; id: string } | { kind: 'gaveup' };
 
 // Появился ли курс, созданный после старта; если нет, не вышел ли срок
-export function decide(rec: PendingRecord, courses: { id: string; created_at: string }[], now: number): Decision {
+export function decide(rec: PendingRecord, courses: { id: string; created_at: string }[], now: number, giveUpMs = GIVE_UP_MS): Decision {
   let best: { id: string; at: number } | null = null;
   const known = new Set(rec.knownIds ?? []);
   for (const c of courses) {
@@ -59,7 +60,7 @@ export function decide(rec: PendingRecord, courses: { id: string; created_at: st
     if (Number.isFinite(at) && at >= rec.startedAt - SKEW_MS && (!best || at > best.at)) best = { id: c.id, at };
   }
   if (best) return { kind: 'ready', id: best.id };
-  return now - rec.startedAt > GIVE_UP_MS ? { kind: 'gaveup' } : { kind: 'waiting' };
+  return now - rec.startedAt > giveUpMs ? { kind: 'gaveup' } : { kind: 'waiting' };
 }
 
 export function elapsedText(seconds: number): string {

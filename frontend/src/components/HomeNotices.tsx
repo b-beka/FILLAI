@@ -13,8 +13,8 @@ export function Banner({ role = 'status', children, action, onClose }: { role?: 
   return (
     <div
       role={role}
-      className="panel absolute left-1/2 flex -translate-x-1/2 items-center text-panel-ink"
-      style={{ bottom: u(180), gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: FONT, width: 'max-content', maxWidth: `min(${u(676)}, calc(100% - 24px))` }}
+      className="panel notice absolute left-1/2 flex -translate-x-1/2 items-center text-panel-ink"
+      style={{ bottom: u(180), zIndex: 17, gap: u(14), borderRadius: u(20), padding: `${u(12)} ${u(18)}`, fontSize: FONT, width: 'max-content', maxWidth: `min(${u(676)}, calc(100% - 24px))` }}
     >
       <div className="min-w-0">{children}</div>
       {action}
@@ -40,7 +40,7 @@ export function BannerButton({ onClick, children }: { onClick: () => void; child
 }
 
 // Идёт сборка: обычное время, таймер и подсказка по этапу. Этап угадан по времени, сервер его не сообщает
-export function GenerationStatus({ topic, startedAt, resumed }: { topic: string; startedAt: number; resumed?: boolean }) {
+export function GenerationStatus({ topic, startedAt, resumed, onAbandon }: { topic: string; startedAt: number; resumed?: boolean; onAbandon?: () => void }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000);
@@ -48,7 +48,7 @@ export function GenerationStatus({ topic, startedAt, resumed }: { topic: string;
   }, []);
   const seconds = Math.max(0, (now - startedAt) / 1000);
   return (
-    <Banner>
+    <Banner action={resumed && onAbandon ? <BannerButton onClick={onAbandon}>Не ждать</BannerButton> : undefined}>
       <p className="truncate font-medium">{topic}</p>
       <p className="font-light">
         Обычно 3–5 минут · <span aria-hidden>{elapsedText(seconds)}</span>

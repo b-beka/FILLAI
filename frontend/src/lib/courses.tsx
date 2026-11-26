@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, type Course, type Level } from './api';
 import { useAuth } from './auth';
-import { clearPending, decide, loadPending, POLL_MS, savePending, titleBadge, type PendingRecord } from './pending';
+import { clearPending, decide, loadPending, POLL_MS, RESUMED_GIVE_UP_MS, savePending, titleBadge, type PendingRecord } from './pending';
 
 interface Pending {
   topic: string;
@@ -27,6 +27,7 @@ interface CoursesState {
   retry: () => Promise<string | null>; // та же тема и уровень после сбоя
   dismissError: () => void;
   dismissReady: () => void;
+  abandon: () => void; // «Не ждать»: забыть незавершённую сборку после перезагрузки и освободить строку
 }
 
 const CoursesContext = createContext<CoursesState | null>(null);
@@ -47,6 +48,7 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
   coursesRef.current = courses;
   const ownerRef = useRef(userId); // чей сейчас аккаунт: ответ прошлого аккаунта состояние не трогает
   const prevUser = useRef<string | null>(null);
+  const stopPoll = useRef<(() => void) | null>(null); // останавливает опрос списка после перезагрузки
 
   const reload = useCallback(async () => {
     setLoaded(false);
@@ -152,7 +154,7 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
       try {
         const list = await api.myCourses();
         if (!alive) return;
-        const d = decide(rec, list, Date.now());
+        const d = decide(rec, list, Date.now(), RESUMED_GIVE_UP_MS);
         if (d.kind === 'ready') {
           setCourses(list);
           setLoaded(true);
@@ -171,10 +173,15 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
       }
       if (alive) timer = setTimeout(tick, POLL_MS);
     };
-    tick();
-    return () => {
+    const stop = () => {
       alive = false;
       if (timer) clearTimeout(timer);
+    };
+    stopPoll.current = stop;
+    tick();
+    return () => {
+      stop();
+      if (stopPoll.current === stop) stopPoll.current = null;
     };
   }, [userId]);
 
@@ -191,9 +198,14 @@ export function CoursesProvider({ children }: { children: ReactNode }) {
 
   const dismissError = useCallback(() => setPending(null), []);
   const dismissReady = useCallback(() => setReady(null), []);
+  const abandon = useCallback(() => {
+    stopPoll.current?.();
+    forget();
+    setPending((p) => (p?.resumed ? null : p));
+  }, [forget]);
 
   return (
-    <CoursesContext.Provider value={{ courses, loading, loaded, pending, ready, reload, generate, retry, dismissError, dismissReady }}>
+    <CoursesContext.Provider value={{ courses, loading, loaded, pending, ready, reload, generate, retry, dismissError, dismissReady, abandon }}>
       {children}
     </CoursesContext.Provider>
   );

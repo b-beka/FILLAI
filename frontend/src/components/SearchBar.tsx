@@ -92,7 +92,7 @@ export default function SearchBar({
           </div>
         )}
 
-        <label className={`search-field relative flex items-center rounded-full bg-field text-field-ink ${launched ? 'charged' : ''}`} style={{ width: u(676), height: u(58), paddingLeft: u(19), paddingRight: u(7) }}>
+        <label className={`search-field relative flex items-center rounded-full bg-field text-field-ink ${launched ? 'charged' : ''}`} style={{ width: `max(${u(676)}, min(340px, calc(100vw - 32px)))`, height: `max(40px, ${u(58)})`, paddingLeft: u(19), paddingRight: u(7) }}>
           <Icon name="search" size={u(31)} strokeWidth={2} className="shrink-0" />
           <input
             value={value}
@@ -109,7 +109,8 @@ export default function SearchBar({
             aria-label={`Уровень: ${LEVELS.find((l) => l.id === level)?.label}. Изменить уровень и материалы`}
             aria-expanded={menu}
             className="level-chip shrink-0 rounded-full border border-field-ink/40 font-light transition hover:border-field-ink"
-            style={{ marginRight: u(10), padding: `${u(4)} ${u(12)}`, fontSize: u(15) }}
+            // На телефоне подпись не мельче 12px и кнопка не ниже 28px, чтобы читалась и попадала под палец
+            style={{ marginRight: u(10), padding: `max(4px, ${u(4)}) max(10px, ${u(12)})`, fontSize: `max(12px, ${u(15)})`, minHeight: 28 }}
           >
             {LEVELS.find((l) => l.id === level)?.label}
             {files.length > 0 && ` · файлов: ${files.length}`}

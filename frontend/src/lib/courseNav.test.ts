@@ -1,10 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { lessonsLabel, loadLast, nextStep, progressView, saveLast, type KeyValueStore } from './courseNav';
+import { forgetLast, lessonsLabel, loadLast, nextStep, progressView, saveLast, type KeyValueStore } from './courseNav';
 
 const memory = (): KeyValueStore & { data: Record<string, string> } => {
   const data: Record<string, string> = {};
   return { data, getItem: (k) => data[k] ?? null, setItem: (k, v) => void (data[k] = v) };
 };
+
+describe('forgetLast', () => {
+  it('стирает запись места курса и не трогает чужие', () => {
+    const data: Record<string, string> = {};
+    const store = { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] };
+    saveLast(store, 'a', 1, 'task');
+    saveLast(store, 'b', 0, 'theory');
+    forgetLast(store, 'a');
+    expect(loadLast(store, 'a', 3)).toBeNull();
+    expect(loadLast(store, 'b', 3)).toEqual({ m: 0, tab: 'theory' });
+  });
+});
 
 describe('nextStep', () => {
   it('идёт по вкладкам: Теория, Видео, Задание, Тест', () => {

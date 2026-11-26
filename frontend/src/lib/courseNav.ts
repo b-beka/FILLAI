@@ -42,6 +42,13 @@ export function saveLast(store: KeyValueStore, courseId: string, m: number, tab:
   } catch {}
 }
 
+// Курс удалён: место в нём больше не нужно
+export function forgetLast(store: KeyValueStore, courseId: string): void {
+  try {
+    store.removeItem?.(lastKey(courseId));
+  } catch {}
+}
+
 export function loadLast(store: KeyValueStore, courseId: string, moduleCount: number): { m: number; tab: TabId } | null {
   try {
     const raw = store.getItem(lastKey(courseId));

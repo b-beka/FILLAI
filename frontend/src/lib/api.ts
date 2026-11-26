@@ -150,7 +150,11 @@ const FIELD_ERRORS: Record<string, string> = {
   login: 'Введите логин или почту',
 };
 
-function errorMessage(status: number, body: { detail?: unknown }): string {
+export const LOGIN_NEEDED = 'Войдите в аккаунт, чтобы продолжить';
+
+export function errorMessage(status: number, body: { detail?: unknown }): string {
+  // Бэкенд отдаёт 401 по-английски («Not authenticated»): показываем русский текст
+  if (status === 401 && (typeof body.detail !== 'string' || !/[а-яё]/i.test(body.detail))) return LOGIN_NEEDED;
   if (typeof body.detail === 'string') return body.detail;
   if (Array.isArray(body.detail)) {
     const field = body.detail[0]?.loc?.at(-1);

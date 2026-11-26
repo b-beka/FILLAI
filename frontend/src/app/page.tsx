@@ -45,7 +45,7 @@ function Home() {
   const router = useRouter();
   const params = useSearchParams();
   const { user, loading: authLoading } = useAuth();
-  const { courses, loaded, pending, ready, generate, retry, dismissError, dismissReady, reload } = useCourses();
+  const { courses, loaded, pending, ready, generate, retry, dismissError, dismissReady, reload, abandon } = useCourses();
   const { prefs, update } = usePreferences();
   // Свежая карта позиций: два быстрых отпускания не должны затереть друг друга
   const positions = useRef(prefs.positions);
@@ -653,10 +653,10 @@ function Home() {
         </Banner>
       ) : pending?.error ? (
         <Banner role="alert" onClose={dismissError} action={<BannerButton onClick={onRetry}>{pending.resumed ? 'Попробовать снова' : 'Повторить'}</BannerButton>}>
-          <span className="font-light">{pending.resumed ? 'Похоже, не получилось.' : pending.error}</span>
+          <span className="font-light">{pending.resumed ? 'Похоже, не получилось. Файлы нужно прикрепить заново.' : pending.error}</span>
         </Banner>
       ) : pending ? (
-        <GenerationStatus topic={pending.topic} startedAt={pending.startedAt} resumed={pending.resumed} />
+        <GenerationStatus topic={pending.topic} startedAt={pending.startedAt} resumed={pending.resumed} onAbandon={abandon} />
       ) : ready ? (
         <Banner
           onClose={dismissReady}
@@ -675,7 +675,7 @@ function Home() {
         </Banner>
       ) : loginAsk ? (
         <Banner onClose={() => setLoginAsk(null)} action={<BannerButton onClick={goLogin}>Войти</BannerButton>}>
-          <span className="font-light">Войдите, чтобы сохранить курс</span>
+          <span className="font-light">{loginAsk.topic ? 'Войдите, чтобы сохранить курс' : 'Войдите, чтобы увидеть свои уровни'}</span>
         </Banner>
       ) : topicHint && topic.trim() ? (
         <Banner>

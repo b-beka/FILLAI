@@ -170,9 +170,19 @@ body {
   box-shadow: 0 0 0 calc(2 * var(--u)) var(--edge);
 }
 
+/* Полоса прогресса курса: заливка цветом текста темы, дорожка — его же 20% поверх фона; контраст заливки к дорожке посчитан в отчёте */
+.progress-track {
+  background: rgb(var(--ink) / 0.2);
+}
+.progress-fill {
+  background: rgb(var(--ink));
+}
+
 /* Серебро: белая подпись на светло-серой панели даёт контраст 2.8:1, на тёмной плашке около 10:1 */
 :root:not([data-theme]) .level-bar,
-:root[data-theme='silver'] .level-bar {
+:root[data-theme='silver'] .level-bar,
+:root:not([data-theme]) .notice,
+:root[data-theme='silver'] .notice {
   background: linear-gradient(160deg, rgba(64, 64, 64, 0.96) 0%, rgba(48, 48, 48, 0.96) 100%);
 }
 
@@ -399,7 +409,7 @@ body {
     top: auto !important;
     bottom: 84px !important;
     width: auto !important;
-    height: 300px !important;
+    height: 350px !important;
     transform: none !important;
     animation: none !important;
   }

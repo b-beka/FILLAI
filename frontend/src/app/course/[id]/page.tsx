@@ -11,6 +11,7 @@ import { Icon, type IconName } from '@/components/Icons';
 import { api, ApiError, type Course, type GradeResult, type Lesson, type Module, type TestQuestion } from '@/lib/api';
 import { parseLesson, youtubeId } from '@/lib/course';
 import { waitHint } from '@/lib/testWait';
+import { loadModuleTest, LOGIN_FOR_TEST } from '@/lib/moduleTest';
 import { useAuth } from '@/lib/auth';
 import { loadLast, nextStep, progressView, saveLast, TAB_ORDER } from '@/lib/courseNav';
 
@@ -147,10 +148,10 @@ function CourseView() {
             aria-valuemax={progress.total}
             aria-valuenow={progress.done.size}
             aria-valuetext={progress.label}
-            className="h-2 overflow-hidden rounded-full bg-black/25 ring-1 ring-white/10"
+            className="progress-track h-2 overflow-hidden rounded-full"
           >
             <div
-              className="h-full origin-left rounded-full bg-field transition-transform motion-reduce:transition-none"
+              className="progress-fill h-full origin-left rounded-full transition-transform motion-reduce:transition-none"
               style={{ transform: `scaleX(${progress.percent / 100})` }}
             />
           </div>
@@ -236,7 +237,7 @@ function CourseView() {
                   ) : t.id === 'task' ? (
                     <Tasks course={course} lessons={m.lessons} />
                   ) : t.id === 'test' ? (
-                    <ModuleTest course={course} module={m} />
+                    <ModuleTest course={course} module={m} here={here} />
                   ) : (
                     <Theory lessons={m.lessons} done={progress.done} onComplete={completeLesson} />
                   )}
@@ -406,12 +407,14 @@ function Task({ course, task }: { course: Course; task: { title: string; descrip
   );
 }
 
-function ModuleTest({ module }: { course: Course; module: Module }) {
+function ModuleTest({ course, module, here }: { course: Course; module: Module; here: string }) {
+  const { user, loading: authLoading } = useAuth();
   const [questions, setQuestions] = useState<TestQuestion[] | null>(null);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [busy, setBusy] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
+  const [needLogin, setNeedLogin] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
 
   // Бегущее время, пока тест собирается
@@ -429,13 +432,27 @@ function ModuleTest({ module }: { course: Course; module: Module }) {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
-    setBusy(true);
     setError('');
+    setNeedLogin(false);
+    if (!user) {
+      if (!authLoading) setNeedLogin(true);
+      return;
+    }
+    setBusy(true);
     try {
-      const res = await api.moduleTest(module.id, controller.signal);
+      const res = await loadModuleTest({
+        test: () => api.moduleTest(module.id, controller.signal),
+        enroll: () => api.enroll(course.id),
+      });
       if (controller.signal.aborted) return;
-      setQuestions(res.tests);
-      setAnswers({});
+      if (res.kind === 'ok') {
+        setQuestions(res.tests);
+        setAnswers({});
+      } else if (res.kind === 'login') {
+        setNeedLogin(true);
+      } else {
+        setError(res.message);
+      }
     } catch (e) {
       if (controller.signal.aborted) return;
       setError(e instanceof Error ? e.message : 'Не удалось собрать тест');
@@ -471,9 +488,18 @@ function ModuleTest({ module }: { course: Course; module: Module }) {
           </div>
         ) : (
           <>
-            <button onClick={load} className={button}>
-              {error ? 'Повторить' : 'Начать тест'}
-            </button>
+            {needLogin ? (
+              <p role="status" className="text-sm">
+                {LOGIN_FOR_TEST}.{' '}
+                <Link href={`/login?next=${encodeURIComponent(here)}`} className="underline">
+                  Войти
+                </Link>
+              </p>
+            ) : (
+              <button onClick={load} className={button}>
+                {error ? 'Повторить' : 'Начать тест'}
+              </button>
+            )}
             {error && (
               <p role="alert" className="mt-3 text-sm text-red-300">
                 {error}

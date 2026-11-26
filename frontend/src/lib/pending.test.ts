@@ -4,6 +4,7 @@ import {
   decide,
   elapsedText,
   GIVE_UP_MS,
+  RESUMED_GIVE_UP_MS,
   loadPending,
   POLL_MS,
   savePending,
@@ -90,6 +91,13 @@ describe('решение при опросе', () => {
     expect(decide(rec, [early], at(20_000))).toEqual({ kind: 'waiting' });
     const near = c('n', new Date(rec.startedAt - 1500).toISOString());
     expect(decide(rec, [near], at(20_000))).toEqual({ kind: 'ready', id: 'n' });
+  });
+  it('после перезагрузки ждём не дольше шести минут', () => {
+    expect(RESUMED_GIVE_UP_MS).toBe(360_000);
+    expect(decide(rec, [], at(RESUMED_GIVE_UP_MS - 1), RESUMED_GIVE_UP_MS)).toEqual({ kind: 'waiting' });
+    expect(decide(rec, [], at(RESUMED_GIVE_UP_MS + 1), RESUMED_GIVE_UP_MS)).toEqual({ kind: 'gaveup' });
+    // без срока по умолчанию остаются десять минут
+    expect(decide(rec, [], at(RESUMED_GIVE_UP_MS + 1))).toEqual({ kind: 'waiting' });
   });
   it('опрос раз в 15 секунд', () => expect(POLL_MS).toBe(15_000));
 });
