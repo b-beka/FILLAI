@@ -51,7 +51,8 @@ export default function SearchBar({
       onSubmit={submit}
       className="search pointer-events-auto absolute left-1/2 flex -translate-x-1/2 items-center"
       // Кнопка внутри строки, поэтому сама строка стоит по центру холста без отступов
-      style={{ bottom: u(100), zIndex: 16 }}
+      // Открытое меню уровня — поверх подсказок над строкой
+      style={{ bottom: u(100), zIndex: menu ? 18 : 16 }}
     >
       <div className="relative">
         {menu && (

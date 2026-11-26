@@ -57,12 +57,14 @@ def parse_placement(raw: str, title: str) -> TopicPlacement:
     # Подтема не должна дублировать сферу — тогда берём название курса
     if not subtopic or normalize_label(subtopic) == normalize_label(sphere):
         subtopic = _clean_label(title)
-    return TopicPlacement(
-        sphere=sphere,
-        sphere_icon=_icon(data.get("sphere_icon")),
-        subtopic=subtopic,
-        subtopic_icon=_icon(data.get("subtopic_icon")),
-    )
+    # Курс назван как сама сфера («Дизайн» в «Дизайне») — подтема «Основы»
+    if normalize_label(subtopic) == normalize_label(sphere):
+        subtopic = "Основы"
+    sphere_icon = _icon(data.get("sphere_icon"))
+    raw_sub_icon = str(data.get("subtopic_icon") or "").strip().lower()
+    # Без своей иконки подтема берёт иконку сферы, а не заглушку
+    subtopic_icon = raw_sub_icon if raw_sub_icon in ICON_NAMES else sphere_icon
+    return TopicPlacement(sphere=sphere, sphere_icon=sphere_icon, subtopic=subtopic, subtopic_icon=subtopic_icon)
 
 
 def _build_prompt(title: str, known: dict[str, list[str]]) -> str:

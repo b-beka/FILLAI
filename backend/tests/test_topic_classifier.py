@@ -75,3 +75,15 @@ async def test_place_course_rolls_back_on_database_error(db, monkeypatch):
     category = await topic_classifier.place_course(db, "Основы Git")
     assert calls == ["rollback"]
     assert category is not None and category.label == "Общее"
+
+
+def test_subtopic_same_as_sphere_and_title_becomes_basics():
+    # Запрос «Дизайн» в сфере «Дизайн» — подтема «Основы», а не второй «Дизайн»
+    p = parse_placement('{"sphere":"Дизайн","sphere_icon":"palette","subtopic":"Дизайн","subtopic_icon":"palette"}', "Дизайн")
+    assert p.subtopic == "Основы"
+
+
+def test_bad_subtopic_icon_takes_sphere_icon():
+    # Без своей иконки подтема берёт иконку сферы, а не заглушку «книга»
+    p = parse_placement('{"sphere":"Дизайн","sphere_icon":"palette","subtopic":"Логотипы","subtopic_icon":"nope"}', "x")
+    assert p.subtopic_icon == "palette"
