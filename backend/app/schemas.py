@@ -210,7 +210,8 @@ class CourseBase(BaseModel):
     goal: Optional[str] = Field(None, max_length=1000)
     is_paid: bool = False
     price: Optional[float] = Field(None, ge=0, description="Price must be non-negative")
-    is_public: bool = True
+    # По умолчанию курс не в Сообществе (открывается по ссылке)
+    is_public: bool = False
     is_private: bool = False
     tags: Optional[List[str]] = Field(None, max_items=20, description="Maximum 20 tags")
 

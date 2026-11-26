@@ -45,7 +45,7 @@ def seed(db: Session, user: User, gold: dict) -> Course:
         intensity="Средняя",
         goal=course["passport"]["target_result"],
         is_paid=False,
-        is_public=True,
+        is_public=False,
         is_private=False,
     )
     db.add(db_course)

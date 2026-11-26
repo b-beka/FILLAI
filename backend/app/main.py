@@ -339,7 +339,7 @@ async def generate_course(
             intensity="Средняя", # Default
             goal=", ".join(generated_course.learning_objectives) if generated_course.learning_objectives else "",
             is_paid=False,
-            is_public=True, # Generated courses are public by default?
+            is_public=False, # Новый курс не в Сообществе, но открывается по ссылке
             is_private=False
         )
         db.add(db_course)

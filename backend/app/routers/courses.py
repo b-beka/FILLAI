@@ -149,11 +149,9 @@ def get_course(
     if not course:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     
-    # Allow access if:
-    # 1. Course is public
-    # 2. User is the creator
-    # 3. User is enrolled (for private courses)
-    if not course.is_public:
+    # Курс вне Сообщества (is_public=False) открывается по ссылке;
+    # закрытым считается только is_private: туда пускают автора и записанных
+    if course.is_private:
         if current_user:
             is_owner = course.created_by == current_user.id
             is_enrolled = db.query(Enrollment).filter(
@@ -276,7 +274,7 @@ def enroll_course(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found")
     
     # Check if course is accessible
-    if not course.is_public and course.created_by != current_user.id:
+    if course.is_private and course.created_by != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=CANNOT_ENROLL
