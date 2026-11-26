@@ -13,6 +13,7 @@ import { parseLesson, youtubeId } from '@/lib/course';
 import { waitHint } from '@/lib/testWait';
 import { loadModuleTest, LOGIN_FOR_TEST } from '@/lib/moduleTest';
 import { useAuth } from '@/lib/auth';
+import { canToggleVisibility, SHARE_NOTE, visibilityHint } from '@/lib/visibility';
 import { loadLast, nextStep, progressView, saveLast, TAB_ORDER } from '@/lib/courseNav';
 
 const TABS: { id: string; label: string; icon: IconName }[] = [
@@ -30,6 +31,8 @@ function CourseView() {
   const userId = user?.id;
   const [course, setCourse] = useState<Course | null>(null);
   const [error, setError] = useState('');
+  const [savingVisibility, setSavingVisibility] = useState(false);
+  const [visibilityError, setVisibilityError] = useState('');
   // Прогресс с сервера: пройденные уроки и общее число
   const [serverProgress, setServerProgress] = useState<{ completed_lesson_ids: string[]; total_lessons: number } | null>(null);
   const [notice, setNotice] = useState<'login' | 'private' | 'failed' | ''>('');
@@ -94,6 +97,21 @@ function CourseView() {
     };
   }, [course, userId, authLoading, modules]);
 
+  // Автор включает и выключает показ курса в Сообществе
+  const toggleVisibility = async () => {
+    if (!course || savingVisibility) return;
+    setSavingVisibility(true);
+    setVisibilityError('');
+    try {
+      const updated = await api.setCoursePublic(course.id, !course.is_public);
+      setCourse((c) => (c ? { ...c, is_public: updated.is_public } : c));
+    } catch (e) {
+      setVisibilityError(e instanceof ApiError ? e.message : 'Не удалось изменить видимость');
+    } finally {
+      setSavingVisibility(false);
+    }
+  };
+
   const go = (next: { m?: number; tab?: string }) =>
     router.replace(`/course/${id}?m=${next.m ?? moduleIdx}&tab=${next.tab ?? tab}`, { scroll: false });
 
@@ -137,6 +155,24 @@ function CourseView() {
       }
     >
       {course.description && <p className="-mt-4 mb-4 font-light text-ink/75">{course.description}</p>}
+
+      {canToggleVisibility(course.created_by, userId) && (
+        <div className="mb-5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!course.is_public}
+            disabled={savingVisibility}
+            onClick={toggleVisibility}
+            className={`${course.is_public ? button : ghostButton}`}
+          >
+            <Icon name="community" size={18} /> Показывать в Сообществе
+          </button>
+          <p className="text-sm font-light text-ink/80" role="status">
+            {visibilityError || visibilityHint(!!course.is_public)}. {SHARE_NOTE}.
+          </p>
+        </div>
+      )}
 
       {serverProgress && progress.total > 0 && (
         <div className="mb-5">

@@ -62,6 +62,8 @@ export interface Course {
   created_by: string;
   created_at: string;
   views: number;
+  // В Сообществе или только по ссылке
+  is_public?: boolean;
   category?: CategoryBrief | null;
   modules?: Module[];
 }
@@ -214,6 +216,8 @@ export const api = {
   myCourses: () => request<Course[]>('/api/courses/my'),
   publicCourses: () => request<Course[]>('/api/courses'),
   course: (id: string) => request<Course>(`/api/courses/${id}`),
+  setCoursePublic: (id: string, isPublic: boolean) =>
+    request<Course>(`/api/courses/${id}`, { method: 'PUT', body: JSON.stringify({ is_public: isPublic }) }),
   deleteCourse: (id: string) => request<{ deleted: number }>(`/api/courses/${id}`, { method: 'DELETE' }),
   // Курсы пользователя в сфере или подтеме; сами категории остаются
   deleteCategory: (id: string) => request<{ deleted: number }>(`/api/courses/category/${encodeURIComponent(id)}`, { method: 'DELETE' }),

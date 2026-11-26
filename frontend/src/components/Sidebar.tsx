@@ -15,7 +15,7 @@ import { u } from '@/lib/units';
 const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: '/library', label: 'Библиотека', icon: 'library' },
   { href: '/community', label: 'Сообщество', icon: 'community' },
-  { href: '/friends', label: 'Друзья', icon: 'friends' },
+  // «Друзья» скрыты из меню (страница /friends открывается по адресу)
   { href: '/profile', label: 'Профиль', icon: 'profile' },
 ];
 

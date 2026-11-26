@@ -24,6 +24,7 @@ import { canPrune, menuFor, pruneStale, type NodeMenuTarget } from '@/lib/nodeMe
 import { edgeColor, parentMap, resolveStyle, sameStyle, styleToCss, type NodeStyle } from '@/lib/nodeStyle';
 import { u } from '@/lib/units';
 import { loadLast } from '@/lib/courseNav';
+import { SHARE_NOTE } from '@/lib/visibility';
 
 const MAX_COURSES = 24;
 const ARROW_RETURN = 200; // мс после посадки
@@ -581,7 +582,7 @@ function Home() {
                   ]}
                   actions={[
                     { icon: 'trending', label: 'Прогресс', onClick: () => setShowProgress((v) => !v), active: showProgress },
-                    { icon: 'link', label: copied ? 'Ссылка скопирована' : 'Поделиться ссылкой', caption: copied ? 'Скопировано' : 'Поделиться', onClick: share, active: copied },
+                    { icon: 'link', label: copied ? 'Ссылка скопирована' : `Поделиться ссылкой. ${SHARE_NOTE}`, caption: copied ? 'Скопировано' : 'Поделиться', onClick: share, active: copied },
                   ]}
                 />
                 )}
