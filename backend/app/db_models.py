@@ -99,7 +99,7 @@ class Course(Base):
     
     is_paid = Column(Boolean, default=False, nullable=False)
     price = Column(Float, nullable=True)
-    is_public = Column(Boolean, default=True, nullable=False)
+    is_public = Column(Boolean, default=False, nullable=False)
     is_private = Column(Boolean, default=False, nullable=False)
     share_link = Column(String(500), nullable=True)
     
