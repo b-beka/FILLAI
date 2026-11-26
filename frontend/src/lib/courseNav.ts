@@ -1,11 +1,19 @@
 // Навигация по экрану курса: следующий шаг, память последнего места, прогресс с сервера
 
-export const TAB_ORDER = ['theory', 'video', 'task', 'test'] as const;
+export const TAB_ORDER = ['theory', 'video', 'practice'] as const;
 export type TabId = (typeof TAB_ORDER)[number];
+// Главы внутри Практики
+export type Chapter = 'task' | 'test';
 
-const TAB_LABEL: Record<TabId, string> = { theory: 'Теория', video: 'Видео', task: 'Задание', test: 'Тест' };
+const TAB_LABEL: Record<TabId, string> = { theory: 'Теория', video: 'Видео', practice: 'Практика' };
 
 const isTab = (t: unknown): t is TabId => typeof t === 'string' && (TAB_ORDER as readonly string[]).includes(t);
+
+// Старые ссылки ?tab=task и ?tab=test открывают Практику на нужной главе; незнакомое значение - Теория
+export function normalizeTab(raw: unknown): { tab: TabId; chapter?: Chapter } {
+  if (raw === 'task' || raw === 'test') return { tab: 'practice', chapter: raw };
+  return { tab: isTab(raw) ? raw : 'theory' };
+}
 
 export interface Step {
   m: number;
@@ -14,9 +22,9 @@ export interface Step {
   nextModule?: boolean;
 }
 
-// Шаг после текущего: Теория -> Видео -> Задание -> Тест -> следующий модуль; на последнем тесте шага нет
+// Шаг после текущего: Теория -> Видео -> Практика -> следующий модуль; на последней практике шага нет
 export function nextStep(moduleCount: number, m: number, tab: string): Step | null {
-  const at = isTab(tab) ? TAB_ORDER.indexOf(tab) : 0;
+  const at = TAB_ORDER.indexOf(normalizeTab(tab).tab);
   if (at < TAB_ORDER.length - 1) {
     const next = TAB_ORDER[at + 1];
     return { m, tab: next, label: TAB_LABEL[next] };
@@ -37,8 +45,9 @@ const lastKey = (courseId: string) => `fillai:last:${courseId}`;
 export function saveLast(store: KeyValueStore, courseId: string, m: number, tab: string): void {
   try {
     // Мусор вместо места не пишем и старую запись убираем
-    if (!Number.isInteger(m) || m < 0 || !isTab(tab)) return store.removeItem?.(lastKey(courseId));
-    store.setItem(lastKey(courseId), JSON.stringify({ m, tab }));
+    // Старые значения task/test пишем как практику
+    if (!Number.isInteger(m) || m < 0 || (!isTab(tab) && tab !== 'task' && tab !== 'test')) return store.removeItem?.(lastKey(courseId));
+    store.setItem(lastKey(courseId), JSON.stringify({ m, tab: normalizeTab(tab).tab }));
   } catch {}
 }
 
@@ -49,12 +58,12 @@ export function forgetLast(store: KeyValueStore, courseId: string): void {
   } catch {}
 }
 
-export function loadLast(store: KeyValueStore, courseId: string, moduleCount: number): { m: number; tab: TabId } | null {
+export function loadLast(store: KeyValueStore, courseId: string, moduleCount: number): { m: number; tab: TabId; chapter?: Chapter } | null {
   try {
     const raw = store.getItem(lastKey(courseId));
     if (!raw) return null;
     const v = JSON.parse(raw);
-    if (!Number.isInteger(v?.m) || v.m < 0 || !isTab(v?.tab)) {
+    if (!Number.isInteger(v?.m) || v.m < 0 || !(isTab(v?.tab) || v?.tab === 'task' || v?.tab === 'test')) {
       // Запись неверной формы больше не нужна
       store.removeItem?.(lastKey(courseId));
       return null;
@@ -65,7 +74,7 @@ export function loadLast(store: KeyValueStore, courseId: string, moduleCount: nu
       store.removeItem?.(lastKey(courseId));
       return null;
     }
-    return { m: v.m, tab: v.tab };
+    return { m: v.m, ...normalizeTab(v.tab) };
   } catch {
     return null;
   }

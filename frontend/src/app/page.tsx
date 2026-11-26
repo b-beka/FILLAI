@@ -187,7 +187,7 @@ function Home() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Вернулись со страницы входа через «Мои уровни»: открываем уровни
+  // Вернулись со страницы входа после клика по «Вы»: открываем уровни
   const wantLevels = useRef(params?.get('levels') === '1');
   useEffect(() => {
     if (!wantLevels.current || !user) return;
@@ -577,8 +577,7 @@ function Home() {
                   items={[
                     { icon: 'theory', label: 'Теория', onClick: () => open('theory') },
                     { icon: 'video', label: 'Видео', onClick: () => open('video') },
-                    { icon: 'task', label: 'Задание', onClick: () => open('task') },
-                    { icon: 'test', label: 'Тест', onClick: () => open('test') },
+                    { icon: 'task', label: 'Практика', onClick: () => open('practice') },
                   ]}
                   actions={[
                     { icon: 'trending', label: 'Прогресс', onClick: () => setShowProgress((v) => !v), active: showProgress },
@@ -591,17 +590,6 @@ function Home() {
           }}
         </LivingGraph>
       </Stage>
-
-      {!levelsOpen && (
-        <button
-          onClick={toggleLevels}
-          className="node absolute flex items-center rounded-full transition hover:brightness-110"
-          style={{ right: `calc(${u(28 + 44 + 12)})`, top: u(28), height: `max(36px, ${u(44)})`, gap: u(8), padding: `0 ${u(18)}`, fontSize: `max(14px, ${u(16)})` }}
-        >
-          <Icon name="trending" size={u(20)} strokeWidth={1.6} />
-          Мои уровни
-        </button>
-      )}
 
       {levelsOpen && (
         <div

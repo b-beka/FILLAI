@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forgetLast, lessonsLabel, loadLast, nextStep, progressView, saveLast, type KeyValueStore } from './courseNav';
+import { forgetLast, lessonsLabel, loadLast, nextStep, normalizeTab, progressView, saveLast, type KeyValueStore } from './courseNav';
 
 const memory = (): KeyValueStore & { data: Record<string, string> } => {
   const data: Record<string, string> = {};
@@ -10,7 +10,7 @@ describe('forgetLast', () => {
   it('стирает запись места курса и не трогает чужие', () => {
     const data: Record<string, string> = {};
     const store = { getItem: (k: string) => data[k] ?? null, setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] };
-    saveLast(store, 'a', 1, 'task');
+    saveLast(store, 'a', 1, 'practice');
     saveLast(store, 'b', 0, 'theory');
     forgetLast(store, 'a');
     expect(loadLast(store, 'a', 3)).toBeNull();
@@ -19,17 +19,20 @@ describe('forgetLast', () => {
 });
 
 describe('nextStep', () => {
-  it('идёт по вкладкам: Теория, Видео, Задание, Тест', () => {
+  it('идёт по вкладкам: Теория, Видео, Практика', () => {
     expect(nextStep(3, 0, 'theory')).toEqual({ m: 0, tab: 'video', label: 'Видео' });
-    expect(nextStep(3, 0, 'video')).toEqual({ m: 0, tab: 'task', label: 'Задание' });
-    expect(nextStep(3, 1, 'task')).toEqual({ m: 1, tab: 'test', label: 'Тест' });
+    expect(nextStep(3, 0, 'video')).toEqual({ m: 0, tab: 'practice', label: 'Практика' });
   });
-  it('после теста открывает следующий модуль с теории', () => {
-    expect(nextStep(3, 0, 'test')).toEqual({ m: 1, tab: 'theory', label: 'Следующий модуль', nextModule: true });
+  it('после практики открывает следующий модуль с теории', () => {
+    expect(nextStep(3, 0, 'practice')).toEqual({ m: 1, tab: 'theory', label: 'Следующий модуль', nextModule: true });
   });
-  it('на последнем тесте шага нет', () => {
-    expect(nextStep(3, 2, 'test')).toBeNull();
-    expect(nextStep(1, 0, 'test')).toBeNull();
+  it('старые значения task и test считаются практикой', () => {
+    expect(nextStep(3, 0, 'task')).toEqual({ m: 1, tab: 'theory', label: 'Следующий модуль', nextModule: true });
+    expect(nextStep(3, 0, 'test')?.nextModule).toBe(true);
+  });
+  it('на последней практике шага нет', () => {
+    expect(nextStep(3, 2, 'practice')).toBeNull();
+    expect(nextStep(1, 0, 'practice')).toBeNull();
   });
   it('неизвестная вкладка считается теорией', () => {
     expect(nextStep(2, 0, 'zzz')?.tab).toBe('video');
@@ -39,13 +42,13 @@ describe('nextStep', () => {
 describe('память последнего места', () => {
   it('сохраняет и возвращает модуль и вкладку по курсу', () => {
     const s = memory();
-    saveLast(s, 'c1', 2, 'task');
-    expect(loadLast(s, 'c1', 3)).toEqual({ m: 2, tab: 'task' });
+    saveLast(s, 'c1', 2, 'practice');
+    expect(loadLast(s, 'c1', 3)).toEqual({ m: 2, tab: 'practice' });
     expect(loadLast(s, 'c2', 3)).toBeNull();
   });
   it('отбрасывает модуль вне курса и чужую вкладку', () => {
     const s = memory();
-    saveLast(s, 'c1', 5, 'task');
+    saveLast(s, 'c1', 5, 'practice');
     expect(loadLast(s, 'c1', 3)).toBeNull();
     s.data['fillai:last:c1'] = JSON.stringify({ m: 1, tab: 'evil' });
     expect(loadLast(s, 'c1', 3)).toBeNull();
@@ -72,7 +75,7 @@ describe('память последнего места', () => {
     };
     expect(loadLast(s, 'c1', 0)).toBeNull();
     expect(data['fillai:last:c1']).toBeDefined();
-    expect(loadLast(s, 'c1', 3)).toEqual({ m: 2, tab: 'task' });
+    expect(loadLast(s, 'c1', 3)).toEqual({ m: 2, tab: 'practice', chapter: 'task' });
   });
   it('переживает испорченные данные и сбой хранилища', () => {
     const s = memory();
@@ -113,5 +116,29 @@ describe('lessonsLabel', () => {
     expect(lessonsLabel(1, 2)).toBe('1 из 2 уроков');
     expect(lessonsLabel(3, 21)).toBe('3 из 21 урока');
     expect(lessonsLabel(3, 11)).toBe('3 из 11 уроков');
+  });
+});
+
+describe('normalizeTab', () => {
+  it('оставляет новые вкладки как есть', () => {
+    expect(normalizeTab('theory')).toEqual({ tab: 'theory' });
+    expect(normalizeTab('practice')).toEqual({ tab: 'practice' });
+  });
+  it('task и test открывают практику с нужной главой', () => {
+    expect(normalizeTab('task')).toEqual({ tab: 'practice', chapter: 'task' });
+    expect(normalizeTab('test')).toEqual({ tab: 'practice', chapter: 'test' });
+  });
+  it('мусор и пустое значение дают теорию', () => {
+    expect(normalizeTab('zzz')).toEqual({ tab: 'theory' });
+    expect(normalizeTab('')).toEqual({ tab: 'theory' });
+    expect(normalizeTab(null)).toEqual({ tab: 'theory' });
+  });
+});
+
+describe('старая память места', () => {
+  it('запись с вкладкой task возвращается как практика с главой', () => {
+    const s = memory();
+    s.data['fillai:last:c1'] = JSON.stringify({ m: 1, tab: 'test' });
+    expect(loadLast(s, 'c1', 3)).toEqual({ m: 1, tab: 'practice', chapter: 'test' });
   });
 });

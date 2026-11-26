@@ -14,13 +14,12 @@ import { waitHint } from '@/lib/testWait';
 import { loadModuleTest, LOGIN_FOR_TEST } from '@/lib/moduleTest';
 import { useAuth } from '@/lib/auth';
 import { canToggleVisibility, SHARE_NOTE, visibilityHint } from '@/lib/visibility';
-import { loadLast, nextStep, progressView, saveLast, TAB_ORDER } from '@/lib/courseNav';
+import { loadLast, nextStep, normalizeTab, progressView, saveLast } from '@/lib/courseNav';
 
 const TABS: { id: string; label: string; icon: IconName }[] = [
   { id: 'theory', label: 'Теория', icon: 'theory' },
   { id: 'video', label: 'Видео', icon: 'video' },
-  { id: 'task', label: 'Задание', icon: 'task' },
-  { id: 'test', label: 'Тест', icon: 'test' },
+  { id: 'practice', label: 'Практика', icon: 'task' },
 ];
 
 function CourseView() {
@@ -40,7 +39,8 @@ function CourseView() {
   const [visited, setVisited] = useState<Set<string>>(new Set());
 
   const rawTab = params?.get('tab') ?? '';
-  const tab = (TAB_ORDER as readonly string[]).includes(rawTab) ? rawTab : 'theory';
+  // Старые ссылки ?tab=task и ?tab=test открывают Практику на нужной главе
+  const { tab, chapter } = normalizeTab(rawTab);
   const moduleIdx = Number(params?.get('m') || 0);
   const hasPosition = !!(params?.has('m') || params?.has('tab'));
 
@@ -59,13 +59,24 @@ function CourseView() {
   useEffect(() => {
     if (!course || hasPosition || !modules.length) return;
     const last = loadLast(localStorage, id, modules.length);
-    if (last) router.replace(`/course/${id}?m=${last.m}&tab=${last.tab}`, { scroll: false });
+    if (last) router.replace(`/course/${id}?m=${last.m}&tab=${last.chapter ?? last.tab}`, { scroll: false });
   }, [course, hasPosition, modules.length, id, router]);
 
   // Запоминаем место только после того, как оно явно выбрано
   useEffect(() => {
     if (course && hasPosition && modules.length) saveLast(localStorage, id, Math.min(moduleIdx, modules.length - 1), tab);
   }, [course, hasPosition, modules.length, id, moduleIdx, tab]);
+
+  // Ссылка на главу Практики (?tab=task / ?tab=test): прокручиваем к ней после показа панели
+  const modId = mod?.id;
+  useEffect(() => {
+    if (!chapter || !modId) return;
+    const frame = requestAnimationFrame(() => {
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      document.getElementById(`practice-${chapter}-${modId}`)?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [chapter, modId]);
 
   useEffect(() => {
     if (mod) setVisited((v) => (v.has(`${mod.id}:${tab}`) ? v : new Set(v).add(`${mod.id}:${tab}`)));
@@ -270,10 +281,8 @@ function CourseView() {
                 >
                   {t.id === 'video' ? (
                     <Videos lessons={m.lessons} />
-                  ) : t.id === 'task' ? (
-                    <Tasks course={course} lessons={m.lessons} />
-                  ) : t.id === 'test' ? (
-                    <ModuleTest course={course} module={m} here={here} />
+                  ) : t.id === 'practice' ? (
+                    <Practice course={course} module={m} here={here} />
                   ) : (
                     <Theory lessons={m.lessons} done={progress.done} onComplete={completeLesson} />
                   )}
@@ -362,6 +371,28 @@ function Videos({ lessons }: { lessons: Lesson[] }) {
   );
 }
 
+// Практика: две главы на одной странице, сначала «Задание», потом «Тест».
+// Id с номером модуля: панели соседних модулей живут скрытыми и не должны дублировать id
+function Practice({ course, module, here }: { course: Course; module: Module; here: string }) {
+  const chapterClass = 'mb-3 scroll-mt-24 text-xl font-normal';
+  return (
+    <div className="space-y-8">
+      <section aria-labelledby={`practice-task-${module.id}`}>
+        <h2 id={`practice-task-${module.id}`} className={chapterClass}>
+          Задание
+        </h2>
+        <Tasks course={course} lessons={module.lessons} />
+      </section>
+      <section aria-labelledby={`practice-test-${module.id}`}>
+        <h2 id={`practice-test-${module.id}`} className={chapterClass}>
+          Тест
+        </h2>
+        <ModuleTest course={course} module={module} here={here} />
+      </section>
+    </div>
+  );
+}
+
 function Tasks({ course, lessons }: { course: Course; lessons: Lesson[] }) {
   const tasks = lessons.flatMap((l) => parseLesson(l).exercises.map((e) => ({ ...e, lesson: cleanTitle(l.title) })));
   if (!tasks.length) return <Empty>В этом модуле нет заданий</Empty>;
@@ -403,7 +434,7 @@ function Task({ course, task }: { course: Course; task: { title: string; descrip
 
   return (
     <Card>
-      <h2 className="mb-2 text-lg">{task.title}</h2>
+      <h3 className="mb-2 text-lg">{task.title}</h3>
       <p className="mb-4 whitespace-pre-line font-light text-ink/80">{task.description}</p>
       <textarea
         value={answer}
