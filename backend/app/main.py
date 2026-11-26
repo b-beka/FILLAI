@@ -321,16 +321,23 @@ async def generate_course(
         
         # 1. Сфера и подтема курса (при сбое - сфера «Общее»)
         from app.services.topic_classifier import place_course
-        db_category = await place_course(db, generated_course.title)
+        # Для классификации берём исходный запрос, а в название курса идёт короткая формулировка
+        original_request = generated_course.title
+        db_category = await place_course(db, original_request)
         category_id = db_category.id if db_category else None
 
         # 2. Create Course
         course_id = uuid.uuid4() # Generated proper UUID
         
+        # Короткое название от модели (один вызов, при сбое - из текста запроса)
+        from app.services.short_title import short_request_title
+        short_title = await short_request_title(original_request)
+
         db_course = Course(
             id=course_id,
-            title=clean_title(generated_course.title),
-            description=generated_course.description,
+            title=short_title or clean_title(original_request),
+            # Полный запрос сохраняем в описании, если своего описания нет
+            description=generated_course.description or original_request,
             category_id=category_id,
             created_by=current_user.id,
             format="Онлайн", # Default

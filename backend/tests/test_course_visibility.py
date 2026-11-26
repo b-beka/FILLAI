@@ -92,3 +92,61 @@ def test_other_user_cannot_toggle(client, auth_headers, db, other_user):
     assert r.status_code == 403
     db.expire_all()
     assert db.query(Course).filter(Course.id == c.id).one().is_public is False
+
+
+def _generate_with_title_model(client, auth_headers, monkeypatch, make_llm, request_text):
+    """Генерация курса с подменённой моделью названия; возвращает сохранённый курс"""
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    seen = {}
+
+    async def fake_place(_db, title):
+        seen['title'] = title
+
+    monkeypatch.setattr('app.services.topic_classifier.place_course', fake_place)
+
+    async def fake_count(*_a, **_k):
+        return None
+
+    monkeypatch.setattr('app.main.increment_generation_count', fake_count)
+    monkeypatch.setattr('app.services.short_title.make_llm', make_llm)
+    gen = GenCourse(
+        id='x', title=request_text, description='', category='c', difficulty=CourseDifficulty.BEGINNER,
+        total_duration_hours=1,
+        modules=[Module(title='М', description='', duration_hours=1,
+                        lessons=[Lesson(title='У', content='c', duration_minutes=5)])],
+    )
+
+    class Stub:
+        async def generate_course(self, **_):
+            return gen
+
+    monkeypatch.setattr(coordinator, '_obj', Stub())
+    data = client.post('/api/courses/generate', headers=auth_headers,
+                       json={'settings': {'title': request_text, 'target_audience': 'все'}}).json()
+    assert data['success'] is True
+    return seen
+
+
+def test_generated_course_gets_short_title(client, auth_headers, db, monkeypatch):
+    from langchain_core.runnables import RunnableLambda
+
+    request_text = 'Хочу научиться печь хлеб дома, с нуля и без дрожжей'
+    seen = _generate_with_title_model(
+        client, auth_headers, monkeypatch,
+        lambda *_a, **_k: RunnableLambda(lambda _m: 'Домашний хлеб'), request_text,
+    )
+    course = db.query(Course).one()
+    assert course.title == 'Домашний хлеб'
+    assert course.description == request_text
+    # классификатор получает исходный запрос, а не короткое название
+    assert seen['title'] == request_text
+
+
+def test_generated_course_title_falls_back_when_model_fails(client, auth_headers, db, monkeypatch):
+    def broken(*_a, **_k):
+        raise RuntimeError('нет ответа')
+
+    request_text = 'Расскажи про историю Рима ' * 10
+    _generate_with_title_model(client, auth_headers, monkeypatch, broken, request_text)
+    title = db.query(Course).one().title
+    assert 0 < len(title) <= 60

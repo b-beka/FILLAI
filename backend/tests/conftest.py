@@ -110,3 +110,12 @@ def other_user(db):
     db.commit()
     db.refresh(user)
     return user
+
+
+@pytest.fixture(autouse=True)
+def no_real_title_model(monkeypatch):
+    """Короткое название курса не ходит в настоящую модель: без фикстуры-подмены берётся запасной вариант"""
+    def refuse(*_a, **_k):
+        raise RuntimeError('модель в тестах недоступна')
+
+    monkeypatch.setattr('app.services.short_title.make_llm', refuse)
